@@ -1,0 +1,88 @@
+name: Verify Buddy B3 on Android 16
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/android16-smoke.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  android16:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Buddy-B3-APK
+          run-id: 50606045923
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: apk
+      - name: Verify original APK checksum
+        run: cd apk && sha256sum -c Buddy-B3-debug.apk.sha256
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare device smoke test
+        run: |
+          cat > /tmp/buddy-smoke.py <<'PY'
+          import subprocess, time, re, xml.etree.ElementTree as ET
+          def adb(*args):
+              return subprocess.check_output(["adb",*args],text=True,stderr=subprocess.STDOUT)
+          def snapshot():
+              last=None
+              for _ in range(5):
+                  try:
+                      adb("shell","uiautomator","dump","/sdcard/buddy-test-window.xml")
+                      return ET.fromstring(adb("shell","cat","/sdcard/buddy-test-window.xml"))
+                  except Exception as e:
+                      last=e
+                      time.sleep(2)
+              raise RuntimeError(f"Unable to read UI: {last}")
+          def tap(node):
+              nums=list(map(int,re.findall(r'\d+',node.attrib["bounds"])))
+              adb("shell","input","tap",str((nums[0]+nums[2])//2),str((nums[1]+nums[3])//2))
+          def find(root,predicate):
+              return next((x for x in root.iter("node") if predicate(x.attrib)),None)
+          print("Android release:",adb("shell","getprop","ro.build.version.release").strip())
+          print("Android API:",adb("shell","getprop","ro.build.version.sdk").strip())
+          assert adb("shell","getprop","ro.build.version.sdk").strip()=="36"
+          print(adb("install","-r","apk/Buddy-B3-debug.apk"))
+          adb("shell","input","keyevent","82")
+          adb("logcat","-c")
+          launch=adb("shell","am","start","-W","-n","com.vijay.joyride/.MainActivity")
+          print(launch)
+          assert "Status: ok" in launch
+          time.sleep(4)
+          root=snapshot()
+          assert find(root,lambda a:a.get("text")=="Buddy") is not None,"Buddy heading missing"
+          print("PASS: Buddy launched successfully.")
+          edit=find(root,lambda a:a.get("class")=="android.widget.EditText" and "Ask a question" in a.get("text",""))
+          assert edit is not None,"Command field missing"
+          tap(edit)
+          adb("shell","input","text","Buddy")
+          adb("shell","input","keyevent","4")
+          root=snapshot()
+          send=find(root,lambda a:a.get("text")=="Send")
+          assert send is not None,"Send button missing"
+          tap(send)
+          time.sleep(2)
+          root=snapshot()
+          assert find(root,lambda a:"என்ன உதவி வேண்டும்" in a.get("text","") or "what can I do for you" in a.get("text","").lower()),"Local greeting missing"
+          print("PASS: offline Buddy greeting received.")
+          assert adb("shell","pidof","com.vijay.joyride").strip(),"Buddy process stopped"
+          logs=adb("logcat","-d","-s","AndroidRuntime:E")
+          assert "FATAL EXCEPTION" not in logs,"Fatal Android runtime error"
+          print("PASS: no fatal Android runtime error during smoke test.")
+          PY
+      - name: Install and run Buddy on Android 16 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 /tmp/buddy-smoke.py
