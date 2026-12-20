@@ -32,6 +32,7 @@ public final class MainActivity extends Activity {
     private BuddyFaceView avatar;
     private int localWork; private long workWindow;
     private long faceStamp;
+    private int previewMood;
     private final ExecutorService network=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
 
@@ -76,6 +77,12 @@ public final class MainActivity extends Activity {
         approve=button(main,"Approve one action and return to app",this::approveAction);
         discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction(); clearProposal(); if(JoyControls.instance!=null)JoyControls.instance.updateOverlay(); toast("Action cancelled.");});
         button(main,"Clear conversation",()->{recent.clear();lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
+        button(main,"Preview Buddy animation",()->{
+            BuddyFaceView.Mood[] moods={BuddyFaceView.Mood.WORK,BuddyFaceView.Mood.HAPPY,BuddyFaceView.Mood.SAD,BuddyFaceView.Mood.TIRED,BuddyFaceView.Mood.LISTEN};
+            BuddyFaceView.Mood item=moods[previewMood++%moods.length];
+            mood(item,"Preview: "+item.name().toLowerCase(Locale.ROOT),3000);
+            toast("Preview: "+item.name().toLowerCase(Locale.ROOT));
+        });
         section(main,"Connection");
         provider=new Spinner(this);
         provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Gemini (free-tier eligible)","OpenAI"}));

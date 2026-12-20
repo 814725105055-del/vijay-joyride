@@ -5,81 +5,96 @@ import android.graphics.*;
 import android.os.SystemClock;
 import android.view.View;
 
-/** A small procedural companion; expressions represent application status, not real emotions. */
+/** Original, translucent mint pointer companion drawn directly on the Android Canvas. */
 final class BuddyFaceView extends View {
     enum Mood { IDLE, LISTEN, WORK, HAPPY, SAD, TIRED, READY }
     private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF rect=new RectF();
+    private final Path body=new Path();
+    private final Path glint=new Path();
     private Mood mood=Mood.IDLE;
     private long changed=SystemClock.uptimeMillis();
     private boolean floating;
-    private String status="Buddy • tap to capture";
-    BuddyFaceView(Context context){super(context);setContentDescription(status);setFocusable(true);}
-    void setFloating(boolean value){floating=value;invalidate();}
-    void setMood(Mood value,String description){
-        if(mood!=value){mood=value;changed=SystemClock.uptimeMillis();}
-        status=description==null?"Buddy":description;
-        setContentDescription(status);
-        invalidate();
+    BuddyFaceView(Context context){
+        super(context);
+        // A curved comet-pointer silhouette, distinct from the original Joyride asset.
+        body.moveTo(19,17);
+        body.cubicTo(18,10,23,7,31,11);
+        body.cubicTo(50,18,78,29,88,40);
+        body.cubicTo(94,47,90,53,80,55);
+        body.lineTo(58,59);
+        body.cubicTo(51,63,46,71,40,84);
+        body.cubicTo(35,94,28,90,26,80);
+        body.cubicTo(22,58,15,35,19,17);
+        body.close();
+        glint.moveTo(28,18);glint.cubicTo(24,29,27,42,31,52);
+        setContentDescription("Buddy • tap to talk");setFocusable(true);
     }
-    private void color(int color){p.setColor(color);p.setStyle(Paint.Style.FILL);}
+    void setFloating(boolean value){floating=value;invalidate();}
+    void setMood(Mood value,String status){
+        if(mood!=value){mood=value;changed=SystemClock.uptimeMillis();}
+        setContentDescription(status==null?"Buddy":status);invalidate();
+    }
+    private void color(int color){p.setShader(null);p.setColor(color);p.setStyle(Paint.Style.FILL);}
     private void circle(Canvas c,float x,float y,float r,int color){color(color);c.drawCircle(x,y,r,p);}
     private void oval(Canvas c,float x,float y,float w,float h,int color){color(color);rect.set(x-w/2,y-h/2,x+w/2,y+h/2);c.drawOval(rect,p);}
-    private void line(Canvas c,float x1,float y1,float x2,float y2,int color,float width){
-        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(width);p.setStrokeCap(Paint.Cap.ROUND);p.setColor(color);c.drawLine(x1,y1,x2,y2,p);
-    }
-    private void arc(Canvas c,float left,float top,float right,float bottom,float start,float angle,int color,float width){
-        p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(width);p.setStrokeCap(Paint.Cap.ROUND);p.setColor(color);
-        rect.set(left,top,right,bottom);c.drawArc(rect,start,angle,false,p);
-    }
+    private void line(Canvas c,float x1,float y1,float x2,float y2,int shade,float width){color(shade);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(width);p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(x1,y1,x2,y2,p);}
+    private void arc(Canvas c,float l,float t,float r,float b,float start,float sweep,int shade,float width){color(shade);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(width);p.setStrokeCap(Paint.Cap.ROUND);rect.set(l,t,r,b);c.drawArc(rect,start,sweep,false,p);}
     @Override protected void onDraw(Canvas c){
         super.onDraw(c);
         float scale=Math.min(getWidth(),getHeight())/100f;
         c.save();c.translate((getWidth()-100*scale)/2,(getHeight()-100*scale)/2);c.scale(scale,scale);
         long now=SystemClock.uptimeMillis();
         float t=(now-changed)/1000f;
-        float bob=(float)Math.sin(t*3)*1.6f;
-        int dark=0xff244250, white=0xfffffff9;
-        int face=mood==Mood.SAD?0xff8bc4eb:mood==Mood.TIRED?0xffa9a9dc:mood==Mood.WORK?0xffffd58c:0xffa8e6d8;
-        int ring=mood==Mood.WORK?0xffe9a342:mood==Mood.READY?0xff24b67c:mood==Mood.SAD?0xff77a7dc:0xff379c91;
-        if(floating){circle(c,50,52,44,0x25000000);circle(c,50,49,43,0xeef7fffc);}
+        float bob=(float)Math.sin(t*3)*1.7f;
         c.translate(0,bob);
-        circle(c,50,48,39,ring);
-        circle(c,50,48,35,face);
-        // Two visible eyes. Blink briefly at predictable intervals.
-        boolean blink=(now%4700)<140;
-        float eyeH=blink?2:mood==Mood.TIRED?10:19;
-        float gaze=mood==Mood.WORK?(float)Math.sin(t*4)*3:0;
+        if(mood==Mood.WORK){
+            // One continuous turn every 2.2 seconds while processing; no fake action.
+            c.rotate((t*360/2.2f)%360,50,50);
+            c.scale(.86f,.86f,50,50);
+        } else if(mood==Mood.TIRED){
+            c.rotate((float)Math.sin(t*3)*7-9,50,50);
+        } else if(mood==Mood.HAPPY){
+            c.rotate((float)Math.sin(t*5)*6,50,50);
+        }
+        int dark=0xff253d4b;
+        int shade=mood==Mood.SAD?0xffa0c1f4:mood==Mood.TIRED?0xffc4bcf2:
+            mood==Mood.WORK?0xffffd597:mood==Mood.READY?0xff91efc8:0xffa8e8db;
+        // No circular plate: just the pointer body and a soft translucent shadow.
+        if(floating){
+            c.save();c.translate(2.5f,4f);color(0x35062d32);c.drawPath(body,p);c.restore();
+        }
+        color(shade);p.setShader(new LinearGradient(20,15,77,78,new int[]{0xfff5fffc,shade,0xff6db9b5},null,Shader.TileMode.CLAMP));
+        c.drawPath(body,p);p.setShader(null);
+        p.setColor(0xff4b9b9a);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.25f);p.setStrokeJoin(Paint.Join.ROUND);c.drawPath(body,p);
+        p.setColor(0xcfffffff);p.setStrokeWidth(2.6f);p.setStrokeCap(Paint.Cap.ROUND);c.drawPath(glint,p);
+        boolean blink=(now%4700)<145;
+        float eyeH=blink?2:mood==Mood.TIRED?8:15;
+        float gaze=mood==Mood.LISTEN?(float)Math.sin(t*5)*1.4f:0f;
         if(mood==Mood.HAPPY){
-            arc(c,26,31,44,47,205,130,dark,3.4f);
-            arc(c,56,31,74,47,205,130,dark,3.4f);
+            arc(c,33,34,45,47,205,130,dark,2.8f);
+            arc(c,51,36,63,49,205,130,dark,2.8f);
         }else{
-            oval(c,36,41,17,eyeH,white);oval(c,64,41,17,eyeH,white);
-            if(!blink){oval(c,36+gaze,42,7,Math.min(11,eyeH),dark);oval(c,64+gaze,42,7,Math.min(11,eyeH),dark);}
+            oval(c,39+gaze,41,8,eyeH,dark);oval(c,57+gaze,43,8,eyeH,dark);
+            if(!blink&&eyeH>10){circle(c,37.5f+gaze,37.5f,1.4f,0xfff1fffc);circle(c,55.5f+gaze,39.5f,1.4f,0xfff1fffc);}
         }
         if(mood==Mood.SAD){
-            line(c,28,27,41,22,dark,2.5f);line(c,59,22,72,27,dark,2.5f);
-            arc(c,40,58,60,74,205,130,dark,3.2f);
-            float drop=57+(t%0.9f)*15;
-            oval(c,32,drop,5,10,0xff4d9eda);oval(c,68,drop-3,5,9,0xff4d9eda);
-        } else if(mood==Mood.TIRED){
-            line(c,27,33,45,35,dark,3f);line(c,55,35,73,33,dark,3f);
-            oval(c,50,64,12,9,dark);
-            oval(c,72,57+(t%1f)*12,5,8,0xff6297e1);
-        } else if(mood==Mood.WORK){
-            circle(c,40,64,2.5f,dark);circle(c,50,64,2.5f,dark);circle(c,60,64,2.5f,dark);
-            arc(c,7,5,93,91,(t*220)%360,85,0xffe9a342,3f);
-        } else if(mood==Mood.LISTEN){
-            oval(c,50,64,11,13,dark);
-            arc(c,8,7,92,91,150,60,0xff2f9f92,3);
-            arc(c,8,7,92,91,330,60,0xff2f9f92,3);
-        } else {
-            arc(c,38,48,62,69,15,150,dark,3.4f);
-            if(mood==Mood.HAPPY){oval(c,29,56,9,5,0xffee9eb2);oval(c,71,56,9,5,0xffee9eb2);}
-        }
-        if(floating && mood==Mood.READY){
-            Path pointer=new Path();pointer.moveTo(76,69);pointer.lineTo(94,95);pointer.lineTo(74,88);pointer.close();
-            color(0xff176b61);c.drawPath(pointer,p);
+            line(c,33,31,43,28,dark,2f);line(c,53,30,63,34,dark,2f);
+            arc(c,42,54,56,65,205,130,dark,2.7f);
+            // Animated tears fall down the same character rather than separate emoji.
+            float drop=52+(t%1.0f)*19;
+            oval(c,37,drop,4.5f,8,0xff4099e1);oval(c,59,drop+4,4.5f,8,0xff4099e1);
+        }else if(mood==Mood.TIRED){
+            line(c,33,34,44,36,dark,2f);line(c,52,36,63,34,dark,2f);
+            oval(c,49,57,8,7,dark);oval(c,65,52+(t%1.1f)*13,4,8,0xff4f97e4);
+        }else if(mood==Mood.WORK){
+            circle(c,42,57,1.8f,dark);circle(c,49,58,1.8f,dark);circle(c,56,58,1.8f,dark);
+        }else if(mood==Mood.LISTEN){
+            oval(c,49,57,7,10,dark);
+            arc(c,69,21,91,46,230,85,0xff2b9b89,2.4f);
+        }else{
+            arc(c,41,49,57,63,15,150,dark,2.6f);
+            if(mood==Mood.HAPPY){oval(c,32,50,6,4,0xffec9bb7);oval(c,64,53,6,4,0xffec9bb7);}
         }
         c.restore();
         if(isShown())postInvalidateDelayed(mood==Mood.WORK||mood==Mood.SAD||mood==Mood.TIRED?45:125);

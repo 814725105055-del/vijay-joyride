@@ -45,7 +45,7 @@ def cursor_frame():
 assert adb("shell","getprop","ro.build.version.sdk").strip()=="36"
 adb("shell","wm","size","720x1280")
 adb("shell","wm","density","160")
-print(adb("install","-r","Buddy-B4-debug.apk"))
+print(adb("install","-r","Buddy-B5-debug.apk"))
 adb("shell","input","keyevent","82")
 adb("logcat","-c")
 launch=adb("shell","am","start","-W","-n","com.vijay.joyride/.MainActivity")
@@ -67,7 +67,7 @@ adb("shell","input","swipe",str(x),str(y),str(max(50,x-240)),str(max(100,y-140))
 after=wait_for(lambda:(f if (f:=cursor_frame()) is not None and f!=before else None))
 assert abs(after[0]-before[0])>30 or abs(after[1]-before[1])>30
 print("PASS: cursor visibly moved:",before,"->",after)
-with open("Buddy-B4-emulator.png","wb") as f:
+with open("Buddy-B5-emulator.png","wb") as f:
     subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
 logs=adb("logcat","-d","-s","AndroidRuntime:E")
 assert "FATAL EXCEPTION" not in logs,logs
