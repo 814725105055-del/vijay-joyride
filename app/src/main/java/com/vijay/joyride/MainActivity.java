@@ -55,6 +55,7 @@ public final class MainActivity extends Activity {
         hero.addView(heading);main.addView(hero);
         label(main,"உன் குரல், உன் உதவியாளர் • Voice assistant",15,MUTED);
         section(main,"Talk to Buddy");
+        label(main,"Try: Buddy open Gemini • Buddy Google search: weather • Buddy type: வணக்கம்",13,MUTED);
         language=new Spinner(this);
         language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Tamil (India)","English (India)"}));
         main.addView(language);
@@ -210,12 +211,41 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("Cancel",null).setPositiveButton("Open WhatsApp",(d,w)->launchWhatsApp(cmd.value)).show();
                 return true;
             case YOUTUBE_SEARCH: searchYouTube(cmd.value); return true;
+            case GOOGLE_SEARCH: searchGoogle(cmd.value); return true;
+            case UI_TYPE: proposeLocal("type","",cmd.value); return true;
+            case UI_CLICK: proposeLocal("click",cmd.value,""); return true;
+            case UI_SCROLL_DOWN: proposeLocal("scroll_down","",""); return true;
+            case UI_SCROLL_UP: proposeLocal("scroll_up","",""); return true;
+            case UI_HOME: proposeLocal("home","",""); return true;
+            case UI_BACK: proposeLocal("back","",""); return true;
             case LIST_APPS: chooseApp(""); return true;
             case OPEN_APP: chooseApp(cmd.value); return true;
             case EMAIL_DRAFT: composeDraft(cmd.value,true); return true;
             case SHARE_DRAFT: composeDraft(cmd.value,false); return true;
             default: return false;
         }
+    }
+    private void proposeLocal(String kind,String target,String value){
+        clearProposal(); Session.clearAction();
+        if(locked()||JoyControls.instance==null||!Session.fresh()){
+            showReply("First open the destination app, focus its text field if typing, and tap floating Buddy to capture its permitted screen. No API key needed.");return;
+        }
+        String pkg=Session.packageName;
+        if(SafetyGate.screenBlocked(this,pkg)||AppSafety.financial("",target)||AppSafety.sensitiveText(target)||AppSafety.sensitiveText(value)){
+            showReply("Buddy does not access payment, banking or protected screens.");return;
+        }
+        proposal=new Session.Action(kind,target,value,pkg);proposalCapture=Session.capturedAt;
+        proposalLabel.setText("Local action (no AI API):\n"+proposal.description());
+        proposalLabel.setVisibility(View.VISIBLE);approve.setVisibility(View.VISIBLE);
+        showReply("Review the action, approve, return to the app and tap the visible Buddy.");
+    }
+    private void searchGoogle(String query){
+        if(locked()||AppSafety.sensitiveText(query)||AppSafety.financial("",query)){showReply("Search not available for this request.");return;}
+        String pkg="com.google.android.googlequicksearchbox";
+        if(SafetyGate.blockedApp(this,pkg,"Google")){showReply("Google app is unavailable.");return;}
+        Intent i=new Intent(Intent.ACTION_WEB_SEARCH).setPackage(pkg).putExtra(android.app.SearchManager.QUERY,query);
+        try{startActivity(i);showReply("Google search: "+query);}
+        catch(ActivityNotFoundException|SecurityException e){showReply("Google search unavailable on this device.");}
     }
     private void searchYouTube(String query){
         if(locked()){showReply("Unlock your phone first.");return;}

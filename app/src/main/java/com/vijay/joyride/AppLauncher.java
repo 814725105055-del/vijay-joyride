@@ -21,6 +21,10 @@ final class AppLauncher {
             case "யூடியூப்": return "YouTube";
             case "இன்ஸ்டாகிராம்": return "Instagram";
             case "வாட்ஸ்அப்": case "வாட்ஸப்": return "WhatsApp";
+            case "கூகுள்": case "கூகிள்": return "Google";
+            case "ஜெமினி": case "ஜெமினீ": return "Gemini";
+            case "சாட்ஜிபிடி": case "சாட்ஜிபிட்டி": return "ChatGPT";
+            case "குரோம்": return "Chrome";
             case "கேமரா": return "Camera";
             case "கால்குலேட்டர்": return "Calculator";
             default:return s;

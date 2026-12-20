@@ -216,7 +216,13 @@ public final class JoyControls extends AccessibilityService {
         List<AccessibilityNodeInfo> all=nodes(root);
         if(a.kind.equals("type")){
             AccessibilityNodeInfo n=root==null?null:root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-            return n!=null&&n.isVisibleToUser()&&n.isEnabled()&&n.isEditable()&&!n.isPassword()?n:null;
+            if(n!=null&&n.isVisibleToUser()&&n.isEnabled()&&n.isEditable()&&!n.isPassword())return n;
+            // No guessing: fall back only if there is exactly one visible editable field.
+            AccessibilityNodeInfo candidate=null;
+            for(AccessibilityNodeInfo field:all)if(field.isVisibleToUser()&&field.isEnabled()&&field.isEditable()&&!field.isPassword()){
+                if(candidate!=null)return null;candidate=field;
+            }
+            return candidate;
         }
         ArrayList<AccessibilityNodeInfo> matches=new ArrayList<>();
         if(a.kind.equals("click")){

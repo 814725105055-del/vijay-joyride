@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /** Local intent routing: known commands do not require an external AI or account. */
 final class BuddyCommand {
-    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, CHAT }
+    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, GOOGLE_SEARCH, UI_TYPE, UI_CLICK, UI_SCROLL_DOWN, UI_SCROLL_UP, UI_HOME, UI_BACK, CHAT }
     final Kind kind;
     final String value;
     BuddyCommand(Kind kind,String value){this.kind=kind;this.value=value;}
@@ -39,10 +39,20 @@ final class BuddyCommand {
             String body=text.substring(text.indexOf(':')+1).trim();
             if(!body.isEmpty() && body.length()<=3000)return new BuddyCommand(Kind.SHARE_DRAFT,body);
         }
+        Matcher typing=Pattern.compile("^(?:type|write|dictate|டைப் பண்ணு|டைப் செய்|எழுது)\\s*[:：]\\s*(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE|Pattern.DOTALL).matcher(text);
+        if(typing.matches()&&typing.group(1).trim().length()<=500)return new BuddyCommand(Kind.UI_TYPE,typing.group(1).trim());
+        Matcher clicking=Pattern.compile("^(?:click|tap|press|கிளிக் பண்ணு|கிளிக் செய்|அழுத்து)\\s*[:：]\\s*(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
+        if(clicking.matches()&&clicking.group(1).trim().length()<=150)return new BuddyCommand(Kind.UI_CLICK,clicking.group(1).trim());
+        if(lower.equals("scroll down")||lower.equals("கீழே ஸ்க்ரோல் பண்ணு")||lower.equals("கீழே போ"))return new BuddyCommand(Kind.UI_SCROLL_DOWN,"");
+        if(lower.equals("scroll up")||lower.equals("மேலே ஸ்க்ரோல் பண்ணு")||lower.equals("மேலே போ"))return new BuddyCommand(Kind.UI_SCROLL_UP,"");
+        if(lower.equals("go back")||lower.equals("back")||lower.equals("பின்னாடி போ"))return new BuddyCommand(Kind.UI_BACK,"");
+        if(lower.equals("go home")||lower.equals("home screen")||lower.equals("ஹோம் போ"))return new BuddyCommand(Kind.UI_HOME,"");
+        Matcher google=Pattern.compile("^(?:google|கூகுள்|கூகிள்)\\s+(?:search|தேடு)(?:\\s*[:：]\\s*|\\s+)(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
+        if(google.matches()&&google.group(1).trim().length()<=300)return new BuddyCommand(Kind.GOOGLE_SEARCH,google.group(1).trim());
         Matcher yt=Pattern.compile("^(?:youtube|யூடியூப்)\\s+(?:search|play|பாட்டு|தேடு)(?:\\s*[:：]\\s*|\\s+)(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(yt.matches()&&yt.group(1).trim().length()<=300)return new BuddyCommand(Kind.YOUTUBE_SEARCH,yt.group(1).trim());
         if(lower.equals("youtube")||lower.equals("யூடியூப்"))return new BuddyCommand(Kind.OPEN_APP,"YouTube");
-        if(lower.equals("facebook")||lower.equals("gmail")||lower.equals("instagram")||lower.equals("camera")||lower.equals("calculator"))return new BuddyCommand(Kind.OPEN_APP,text);
+        if(lower.equals("facebook")||lower.equals("gmail")||lower.equals("instagram")||lower.equals("camera")||lower.equals("calculator")||lower.equals("google")||lower.equals("gemini")||lower.equals("chatgpt")||lower.equals("chrome")||lower.equals("கூகுள்")||lower.equals("ஜெமினி")||lower.equals("சாட்ஜிபிடி"))return new BuddyCommand(Kind.OPEN_APP,text);
         Matcher open=Pattern.compile("^(?:open|launch|start|திற)\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(open.matches() && open.group(1).trim().length()<=80)
             return new BuddyCommand(Kind.OPEN_APP,open.group(1).trim().replaceAll("[?!.]+$",""));

@@ -25,6 +25,20 @@ public final class BuddyCommandTest {
         expect("Buddy YouTube",BuddyCommand.Kind.OPEN_APP,"YouTube");
         expect("Buddy YouTube search: melody",BuddyCommand.Kind.YOUTUBE_SEARCH,"melody");
         expect("Buddy YouTube play Tamil song",BuddyCommand.Kind.YOUTUBE_SEARCH,"Tamil song");
-        System.out.println("18 local command tests passed.");
+        expect("Buddy open Gemini",BuddyCommand.Kind.OPEN_APP,"Gemini");
+        expect("படி ஜெமினி ஓபன் பண்ணு",BuddyCommand.Kind.OPEN_APP,"ஜெமினி");
+        expect("Buddy Google",BuddyCommand.Kind.OPEN_APP,"Google");
+        expect("Buddy Google search: weather",BuddyCommand.Kind.GOOGLE_SEARCH,"weather");
+        expect("படி கூகுள் தேடு சென்னை",BuddyCommand.Kind.GOOGLE_SEARCH,"சென்னை");
+        expect("Buddy type: charger plug",BuddyCommand.Kind.UI_TYPE,"charger plug");
+        expect("படி டைப் பண்ணு: சார்ஜர் பிள்ளை",BuddyCommand.Kind.UI_TYPE,"சார்ஜர் பிள்ளை");
+        expect("Buddy click: Search",BuddyCommand.Kind.UI_CLICK,"Search");
+        expect("படி அழுத்து: தேடு",BuddyCommand.Kind.UI_CLICK,"தேடு");
+        expect("Buddy scroll down",BuddyCommand.Kind.UI_SCROLL_DOWN,"");
+        expect("Buddy scroll up",BuddyCommand.Kind.UI_SCROLL_UP,"");
+        expect("Buddy go back",BuddyCommand.Kind.UI_BACK,"");
+        expect("Buddy go home",BuddyCommand.Kind.UI_HOME,"");
+        expect("Don't type: secret",BuddyCommand.Kind.CHAT,"Don't type: secret");
+        System.out.println("32 local command tests passed.");
     }
 }

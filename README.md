@@ -27,3 +27,17 @@ device testing. See workflow results for the actual current test status.
 
 ## B7 financial protection
 Payment/UPI/banking apps are excluded from app discovery, direct launch and share destinations. Screen access is denied in detected financial apps, browsers, password fields and screens with recognized payment/banking labels. Browsers can be opened manually or by name but Buddy will not read or control them. Rules are local and best-effort: novel apps and image-only financial content may evade identification. Never use Buddy on financial screens or share financial information. Disable accessibility when not needed. No lock-screen bypass or automatic sending.
+
+## B8 — more offline commands
+Open any discoverable non-financial launcher app by name: Buddy open Gemini,
+Buddy open Google, Buddy open ChatGPT, or Tamil app aliases. Google search
+requires the installed Google app. No login bypass or free-tier quota bypass.
+Click the floating Buddy after opening a permitted app and focusing the intended
+text field. Use "Buddy type: வணக்கம்", "Buddy click: Search",
+"Buddy scroll down", "Buddy scroll up", "Buddy go back" or "Buddy go home".
+These local commands need no model or API key, but require a permitted fresh
+screen capture, explicit action confirmation, and a final tap on the Buddy
+cursor. Text is inserted, not automatically submitted. Browser, financial,
+password, system security and locked screens remain restricted.
+The command examples and regression tests are rule-based expansions, not model
+weight training. Remote Gemini and OpenAI chat still require supported API keys.
