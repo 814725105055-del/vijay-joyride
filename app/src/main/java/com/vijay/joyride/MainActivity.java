@@ -22,7 +22,10 @@ public final class MainActivity extends Activity {
     private TextView status, output, captureLabel, proposalLabel;
     private ImageView preview;
     private Button send, approve, discard, speak;
-    private Switch useScreen, autoSpeak;
+    private Switch useScreen, autoSpeak, offlineOnly;
+    private android.speech.SpeechRecognizer offlineRecognizer;
+    private static final int AUDIO_PERMISSION=43;
+    private android.content.SharedPreferences lessons;
     private final ArrayDeque<String> recent = new ArrayDeque<>();
     private Session.Action proposal;
     private long proposalCapture;
@@ -39,6 +42,7 @@ public final class MainActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        lessons=getSharedPreferences("buddy_lessons",MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);
         scroll.setFillViewport(true); scroll.setBackgroundColor(0xfff3f7f5);
         LinearLayout main=new LinearLayout(this); main.setOrientation(LinearLayout.VERTICAL);
@@ -62,14 +66,17 @@ public final class MainActivity extends Activity {
         prompt=field(main,"Ask a question or request an action…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         prompt.setMinLines(3); prompt.setSaveEnabled(false);
         button(main,"🎙 Speak to Buddy",this::listen);
+        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only Buddy (no cloud AI or network speech)");
+        offlineOnly.setChecked(false);main.addView(offlineOnly);
+        button(main,"Teach Buddy a shortcut",this::teachHelp);
+        button(main,"Saved offline lessons",this::showLessons);
         autoSpeak=new Switch(this); autoSpeak.setText("Speak replies aloud"); autoSpeak.setChecked(true); main.addView(autoSpeak);
         send=button(main,"Send",this::confirmSend);
         button(main,"Browse installed apps",()->chooseApp(""));
         output=label(main,"",16,INK); output.setTextIsSelectable(true);
         speak=button(main,"Read response aloud",()->{
             if (ttsReady && !lastReply.isEmpty()) {
-                int avail=tts.setLanguage(Locale.forLanguageTag(languageTag()));
-                if (avail>=TextToSpeech.LANG_AVAILABLE) tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
+                if (prepareVoice()) tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
                 else toast("Install a compatible text-to-speech language.");
             } else toast("No response or speech engine not ready.");
         });
@@ -169,6 +176,7 @@ public final class MainActivity extends Activity {
     private String languageTag(){return language.getSelectedItemPosition()==0?"ta-IN":"en-IN";}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void listen(){
+        if(offlineOnly.isChecked()){listenOffline();return;}
         mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",3500);
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
@@ -176,6 +184,85 @@ public final class MainActivity extends Activity {
         i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Say Buddy, then your command");
         i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
         try{startActivityForResult(i,VOICE);}catch(ActivityNotFoundException e){toast("Install a speech recognition app or type your command.");}
+    }
+    private void stopOffline(){
+        if(offlineRecognizer!=null){offlineRecognizer.destroy();offlineRecognizer=null;}
+    }
+    private void listenOffline(){
+        if(Build.VERSION.SDK_INT<31||!android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){
+            showReply("On-device speech recognition is unavailable. Type your command offline.");return;
+        }
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},AUDIO_PERMISSION);return;
+        }
+        stopOffline();
+        try{
+            offlineRecognizer=android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            offlineRecognizer.setRecognitionListener(new android.speech.RecognitionListener(){
+                public void onReadyForSpeech(Bundle b){mood(BuddyFaceView.Mood.LISTEN,"Local microphone",0);}
+                public void onBeginningOfSpeech(){}
+                public void onRmsChanged(float rms){}
+                public void onBufferReceived(byte[] bytes){}
+                public void onEndOfSpeech(){}
+                public void onError(int error){stopOffline();showReply("Offline speech unavailable for this language/device ("+error+"). Type instead. No online fallback.");}
+                public void onResults(Bundle b){
+                    ArrayList<String> words=b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    stopOffline();
+                    if(words!=null&&!words.isEmpty()){prompt.setText(words.get(0));if(!busy)confirmSend();}
+                }
+                public void onPartialResults(Bundle b){}
+                public void onEvent(int event,Bundle b){}
+            });
+            Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,languageTag());
+            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
+            offlineRecognizer.startListening(i);
+        }catch(RuntimeException e){stopOffline();showReply("Offline speech unavailable. Type instead.");}
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(request,permissions,grants);
+        if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED&&offlineOnly.isChecked())listenOffline();
+    }
+    @Override protected void onStop(){stopOffline();super.onStop();}
+    private void teachHelp(){
+        new AlertDialog.Builder(this).setTitle("Teach Buddy offline")
+            .setMessage("Teach: my assistant = Buddy open Gemini\nLearn reply: my nickname = Vijay\n\nSaved only on this phone. Do not save secrets. Existing commands and safety rules cannot be overridden.")
+            .setPositiveButton("Try shortcut",(d,w)->prompt.setText("Teach: my assistant = Buddy open Gemini"))
+            .setNegativeButton("Close",null).show();
+    }
+    private void showLessons(){
+        java.util.List<String> names=new ArrayList<>(lessons.getAll().keySet());
+        Collections.sort(names);
+        if(names.isEmpty()){toast("No saved lessons.");return;}
+        new AlertDialog.Builder(this).setTitle("Saved lessons • tap to forget").setItems(names.toArray(new String[0]),(d,index)->{
+            String name=names.get(index);
+            new AlertDialog.Builder(this).setTitle("Forget "+name+"?").setNegativeButton("Cancel",null).setPositiveButton("Forget",(a,b)->lessons.edit().remove(name).apply()).show();
+        }).setNegativeButton("Close",null).show();
+    }
+    private boolean handleLesson(String input){
+        BuddyCommand raw=BuddyCommand.parse(input);
+        if(raw.kind!=BuddyCommand.Kind.CHAT)return false;
+        String k=LocalLesson.key(raw.value);
+        if(k.startsWith("teach:")||k.startsWith("learn reply:")||k.startsWith("கற்றுக்கொள்:")||k.startsWith("பதில் கற்றுக்கொள்:")){
+            LocalLesson lesson=LocalLesson.parse(raw.value);
+            if(lesson==null){showReply("Invalid or protected lesson. Use Teach: phrase = known command, or Learn reply: phrase = reply.");return true;}
+            String id=LocalLesson.key(lesson.phrase);
+            if(lessons.getAll().size()>=100&&!lessons.contains(id)){showReply("100 lesson limit. Forget a lesson first.");return true;}
+            new AlertDialog.Builder(this).setTitle("Save this offline lesson?")
+                .setMessage(lesson.phrase+" → "+lesson.answer+"\nStored only on this phone. This may replace an existing lesson.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+                    lessons.edit().putString(id,(lesson.reply?"R:":"C:")+lesson.answer).apply();
+                    showReply("Learned: "+lesson.phrase);
+                }).show();
+            return true;
+        }
+        String saved=lessons.getString(k,"");
+        if(saved.length()<3)return false;
+        String value=saved.substring(2);
+        if(AppSafety.sensitiveText(value)||AppSafety.financial("",value)){showReply("This lesson is blocked by safety rules.");return true;}
+        if(saved.startsWith("R:")){showReply(value);return true;}
+        return saved.startsWith("C:")&&handleLocal(value);
     }
     @Override protected void onActivityResult(int r,int result,Intent data){
         super.onActivityResult(r,result,data);
@@ -188,12 +275,25 @@ public final class MainActivity extends Activity {
         KeyguardManager kg=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         return kg!=null && kg.isDeviceLocked();
     }
+    private boolean prepareVoice(){
+        Locale locale=Locale.forLanguageTag(languageTag());
+        if(offlineOnly!=null&&offlineOnly.isChecked()){
+            try{
+                java.util.Set<android.speech.tts.Voice> voices=tts.getVoices();
+                if(voices==null)return false;
+                for(android.speech.tts.Voice voice:voices)
+                    if(!voice.isNetworkConnectionRequired()&&voice.getLocale().getLanguage().equals(locale.getLanguage()))
+                        return tts.setVoice(voice)==TextToSpeech.SUCCESS;
+            }catch(RuntimeException e){return false;}
+            return false;
+        }
+        return tts.setLanguage(locale)>=TextToSpeech.LANG_AVAILABLE;
+    }
     private void showReply(String reply) {
         mood(BuddyFaceView.Mood.HAPPY,"Buddy replied",1800);
         lastReply=reply; output.setText(reply); speak.setEnabled(true);
         if(autoSpeak!=null && autoSpeak.isChecked() && ttsReady && tts!=null) {
-            int available=tts.setLanguage(Locale.forLanguageTag(languageTag()));
-            if(available>=TextToSpeech.LANG_AVAILABLE) tts.speak(reply,TextToSpeech.QUEUE_FLUSH,null,"buddy");
+            if(prepareVoice()) tts.speak(reply,TextToSpeech.QUEUE_FLUSH,null,"buddy");
         }
     }
     private boolean handleLocal(String original) {
@@ -321,7 +421,8 @@ public final class MainActivity extends Activity {
         String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
-        if(handleLocal(p))return;
+        if(handleLocal(p)||handleLesson(p))return;
+        if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}
         if(k.isEmpty()||m.isEmpty()){showReply(languageTag().equals("ta-IN")?"நான் இங்கதான் இருக்கேன்! பொதுவான கேள்விகளுக்கு இலவச Gemini API key ஒன்றை இணைக்கவும். Apps திறக்கவும், நேரம் சொல்லவும் API key தேவையில்லை.":"I’m here! Connect a free-tier Gemini API key for general chat. Opening installed apps and telling the time need no AI key.");return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
         boolean gem=provider.getSelectedItemPosition()==0;
@@ -382,7 +483,7 @@ public final class MainActivity extends Activity {
         if(approve!=null)approve.setVisibility(View.GONE);
     }
     @Override protected void onDestroy(){
-        handler.removeCallbacksAndMessages(null);network.shutdownNow();
+        stopOffline();handler.removeCallbacksAndMessages(null);network.shutdownNow();
         if(tts!=null){tts.stop();tts.shutdown();}
         super.onDestroy();
     }

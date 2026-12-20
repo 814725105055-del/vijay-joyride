@@ -15,7 +15,7 @@ class ProjectChecks(unittest.TestCase):
     def test_manifest_permissions(self):
         root = ET.parse(ROOT / "app/src/main/AndroidManifest.xml").getroot()
         permissions = {x.attrib[NS + "name"] for x in root.findall("uses-permission")}
-        self.assertEqual(permissions, {"android.permission.INTERNET"})
+        self.assertEqual(permissions, {"android.permission.INTERNET", "android.permission.RECORD_AUDIO"})
         app = root.find("application")
         self.assertEqual(app.attrib[NS+"usesCleartextTraffic"], "false")
         self.assertEqual(app.attrib[NS+"allowBackup"], "false")

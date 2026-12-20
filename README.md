@@ -41,3 +41,16 @@ cursor. Text is inserted, not automatically submitted. Browser, financial,
 password, system security and locked screens remain restricted.
 The command examples and regression tests are rule-based expansions, not model
 weight training. Remote Gemini and OpenAI chat still require supported API keys.
+
+## B9 — train known shortcuts locally
+
+Use `Teach: my assistant = Buddy open Gemini` or `Learn reply: my nickname = Vijay`; approve the lesson once. Then say the phrase, or type it offline. Up to 100 exact-match lessons persist in private local app preferences; remove them using Saved offline lessons. Only known commands may be taught; no recursion, finance or safety overrides. Do not store secrets. This is user-taught phrase mapping, not model weight training.
+
+Offline-only mode disables Buddy cloud chat and uses Android's on-device recognizer on API 31+ only if supported for the chosen language. If Tamil speech is not supported or a language pack is absent, it fails closed to typed input. It does not silently switch to cloud speech. Opening other apps does not disable those apps' internet access. TTS depends on installed device voices.
+
+### Considered free/open-source upstream projects (not bundled or copied)
+- https://github.com/k2-fsa/sherpa-onnx — Apache-2.0 offline speech engine; Android models and ABI packages require model/license validation, size and latency testing.
+- https://github.com/ggml-org/llama.cpp — local LLM runtime; quantized language model requires separate model licensing, storage and RAM compatibility checks.
+- https://github.com/google-ai-edge/LiteRT-LM — Apache-2.0 on-device inference runtime. Model license and device support are separate.
+- https://developer.android.com/reference/android/speech/SpeechRecognizer — Android on-device recognition API used now.
+No external source code or model weights are copied into B9. This tiny build intentionally avoids large native LLM/speech model downloads until compatibility can be established.
