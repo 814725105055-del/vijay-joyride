@@ -1,6 +1,6 @@
-# Vijay Joyride — Buddy B10
+# Vijay Joyride — Buddy B11
 
-Full Android Java source is in [app/src/main/java/com/vijay/joyride](app/src/main/java/com/vijay/joyride). Automated tests are in [tests](tests), build workflow in [.github/workflows/build.yml](.github/workflows/build.yml). See [CHANGELOG.md](CHANGELOG.md) for version history.
+Full Android Java source is in [frontend](frontend) and [backend](backend). Automated tests are in [tests](tests), build workflow in [.github/workflows/build.yml](.github/workflows/build.yml). See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## B6 — puffy floating pointer companion
 
@@ -62,3 +62,7 @@ No external source code or model weights are copied into B9. This tiny build int
 ## B10 — offline teaching form and gesture regression fixes
 
 Use Teach Buddy a shortcut to enter your phrase and either a known command or a canned reply. Review and save. The same restrictions as B9 apply. B10 also explicitly handles touch down, move, up, cancel and long press on the floating cursor, and improves emulator test diagnostics.
+
+## B11 — first-run gift and permission setup
+
+The gift opens, Buddy spins twice, then a setup page shows microphone, accessibility and optional battery settings separately. No automatic permission grants. Skip any step, start Buddy, and replay setup any time. Code is physically split into frontend and backend source sets compiled into one APK. Backend means local device logic and approved API clients, not a separately deployed server.

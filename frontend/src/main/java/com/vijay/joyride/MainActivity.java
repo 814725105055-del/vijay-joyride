@@ -41,6 +41,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        if(!WelcomeActivity.completed(this)){startActivity(new Intent(this,WelcomeActivity.class));finish();return;}
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         lessons=getSharedPreferences("buddy_lessons",MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);
@@ -73,6 +74,7 @@ public final class MainActivity extends Activity {
         autoSpeak=new Switch(this); autoSpeak.setText("Speak replies aloud"); autoSpeak.setChecked(true); main.addView(autoSpeak);
         send=button(main,"Send",this::confirmSend);
         button(main,"Browse installed apps",()->chooseApp(""));
+        button(main,"Replay setup & permissions",()->startActivity(new Intent(this,WelcomeActivity.class)));
         output=label(main,"",16,INK); output.setTextIsSelectable(true);
         speak=button(main,"Read response aloud",()->{
             if (ttsReady && !lastReply.isEmpty()) {

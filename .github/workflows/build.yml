@@ -1,4 +1,4 @@
-name: Build Buddy B10 APK
+name: Build Buddy B11 APK
 on:
   workflow_dispatch:
   schedule:
@@ -28,22 +28,34 @@ jobs:
       - name: Test local Buddy commands
         run: |
           mkdir -p /tmp/buddy-tests
-          javac -encoding UTF-8 -d /tmp/buddy-tests app/src/main/java/com/vijay/joyride/BuddyCommand.java tests/BuddyCommandTest.java app/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java app/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java
+          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyCommandTest
           java -cp /tmp/buddy-tests com.vijay.joyride.AppSafetyTest
           java -cp /tmp/buddy-tests com.vijay.joyride.LocalLessonTest
+      - name: Archive separate source sets
+        run: |
+          zip -qr Buddy-B11-frontend.zip frontend
+          zip -qr Buddy-B11-backend.zip backend
+          git archive --format=zip HEAD > Buddy-B11-full-source.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Buddy-B11-source
+          path: |
+            Buddy-B11-frontend.zip
+            Buddy-B11-backend.zip
+            Buddy-B11-full-source.zip
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B10-debug.apk
-          sha256sum Buddy-B10-debug.apk > Buddy-B10-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B11-debug.apk
+          sha256sum Buddy-B11-debug.apk > Buddy-B11-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B10-APK
+          name: Buddy-B11-APK
           path: |
-            Buddy-B10-debug.apk
-            Buddy-B10-debug.apk.sha256
+            Buddy-B11-debug.apk
+            Buddy-B11-debug.apk.sha256
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -57,11 +69,11 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 tests/emulator_b10.py
+          script: python3 tests/emulator_b11.py
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B10-emulator
-          path: Buddy-B10-emulator.png
+          name: Buddy-B11-emulator
+          path: Buddy-B11-emulator.png
           if-no-files-found: ignore

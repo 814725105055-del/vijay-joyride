@@ -6,8 +6,14 @@ android {
         applicationId 'com.vijay.joyride'
         minSdk 30
         targetSdk 35
-        versionCode 10
-        versionName '10.0.0-beta'
+        versionCode 11
+        versionName '11.0.0-beta'
+    }
+    sourceSets {
+        main {
+            java.srcDirs = ["../frontend/src/main/java", "../backend/src/main/java"]
+            res.srcDirs = ["../frontend/src/main/res"]
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

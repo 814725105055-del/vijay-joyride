@@ -9,7 +9,7 @@ NS = "{http://schemas.android.com/apk/res/android}"
 
 class ProjectChecks(unittest.TestCase):
     def test_parse_resources(self):
-        for p in (ROOT / "app/src/main").rglob("*.xml"):
+        for p in list((ROOT / "app/src/main").rglob("*.xml"))+list((ROOT / "frontend/src/main").rglob("*.xml")):
             ET.parse(p)
 
     def test_manifest_permissions(self):
@@ -22,12 +22,12 @@ class ProjectChecks(unittest.TestCase):
         self.assertEqual(app.find("service").attrib[NS+"permission"], "android.permission.BIND_ACCESSIBILITY_SERVICE")
 
     def test_service_capabilities(self):
-        controls = ET.parse(ROOT / "app/src/main/res/xml/controls.xml").getroot()
+        controls = ET.parse(ROOT / "frontend/src/main/res/xml/controls.xml").getroot()
         self.assertEqual(controls.attrib[NS+"canTakeScreenshot"], "true")
         self.assertEqual(controls.attrib[NS+"canRetrieveWindowContent"], "true")
 
     def test_endpoints(self):
-        s = (ROOT/"app/src/main/java/com/vijay/joyride/AiClient.java").read_text()
+        s = (ROOT/"backend/src/main/java/com/vijay/joyride/AiClient.java").read_text()
         self.assertIn("https://api.openai.com/v1/responses", s)
         self.assertIn("https://generativelanguage.googleapis.com/v1beta/models/", s)
         self.assertIn("setInstanceFollowRedirects(false)", s)
