@@ -29,6 +29,9 @@ public final class MainActivity extends Activity {
     private String lastReply="";
     private TextToSpeech tts;
     private boolean ttsReady, busy;
+    private BuddyFaceView avatar;
+    private int localWork; private long workWindow;
+    private long faceStamp;
     private final ExecutorService network=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
 
@@ -45,8 +48,10 @@ public final class MainActivity extends Activity {
             scroll.setPadding(i.left,i.top,i.right,i.bottom);
             return WindowInsets.CONSUMED;
         });
-        TextView heading=label(main,"Buddy",30,INK);
-        heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        LinearLayout hero=new LinearLayout(this);hero.setOrientation(LinearLayout.HORIZONTAL);hero.setGravity(Gravity.CENTER_VERTICAL);
+        avatar=new BuddyFaceView(this);hero.addView(avatar,new LinearLayout.LayoutParams(dp(58),dp(58)));
+        TextView heading=new TextView(this);heading.setText("Buddy");heading.setTextColor(INK);heading.setTextSize(30);heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        hero.addView(heading);main.addView(hero);
         label(main,"உன் குரல், உன் உதவியாளர் • Voice assistant",15,MUTED);
         section(main,"Talk to Buddy");
         language=new Spinner(this);
@@ -98,9 +103,9 @@ public final class MainActivity extends Activity {
         });
         button(main,"Show Joy capture button",()->{
             if (JoyControls.instance==null) toast("Enable accessibility controls first.");
-            else { JoyControls.instance.showOverlay(); toast("Switch to another app, then tap Joy • capture."); }
+            else { JoyControls.instance.showOverlay(); toast("Drag Buddy anywhere; tap to capture and speak; hold to pause."); }
         });
-        captureLabel=label(main,"No snapshot. Switch apps and tap Joy • capture.",14,MUTED);
+        captureLabel=label(main,"No snapshot. Switch apps and tap Buddy.",14,MUTED);
         preview=new ImageView(this); preview.setAdjustViewBounds(true); preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         main.addView(preview,new LinearLayout.LayoutParams(-1,dp(260))); preview.setVisibility(View.GONE);
         useScreen=new Switch(this); useScreen.setText("Include this snapshot in the next request"); useScreen.setChecked(false); main.addView(useScreen);
@@ -109,6 +114,7 @@ public final class MainActivity extends Activity {
         tts=new TextToSpeech(this,s->ttsReady=s==TextToSpeech.SUCCESS);
         refreshCapture();
         handler.postDelayed(expiryCheck,1000);
+        maybeVoice(getIntent());
     }
     private final Runnable expiryCheck=new Runnable(){
         @Override public void run() {
@@ -117,7 +123,18 @@ public final class MainActivity extends Activity {
         }
     };
     @Override protected void onResume(){super.onResume(); if(status!=null) refreshCapture();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); useScreen.setChecked(false); refreshCapture();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); useScreen.setChecked(false); refreshCapture(); maybeVoice(intent);}
+    private void maybeVoice(Intent intent){
+        if(intent!=null&&Session.consumeVoice(intent.getStringExtra("voiceToken"))){
+            intent.removeExtra("voiceToken");handler.postDelayed(()->{if(!isDestroyed()&&!locked()&&!busy)listen();},400);
+        }
+    }
+    private void mood(BuddyFaceView.Mood value,String status,long millis){
+        long stamp=++faceStamp;
+        if(avatar!=null) avatar.setMood(value,status);
+        if(JoyControls.instance!=null)JoyControls.instance.react(value,status,millis);
+        if(millis>0)handler.postDelayed(()->{if(stamp==faceStamp&&avatar!=null)avatar.setMood(BuddyFaceView.Mood.IDLE,"Buddy ready");},millis);
+    }
     private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
     private TextView label(LinearLayout parent,String s,int sp,int color){
         TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color); t.setPadding(0,dp(8),0,dp(8));parent.addView(t);return t;
@@ -130,20 +147,21 @@ public final class MainActivity extends Activity {
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setOnClickListener(v->action.run());parent.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
     }
     private void refreshCapture(){
-        status.setText(JoyControls.instance==null?"Controls disabled":"Controls connected • long-press Joy to pause");
+        status.setText(JoyControls.instance==null?"Controls disabled":"Controls connected • long-press Buddy to pause");
         if(Session.fresh()){
             preview.setImageBitmap(Session.screenshot);preview.setVisibility(View.VISIBLE);
             captureLabel.setText("Snapshot: "+Session.packageName+" • review before sending");
             useScreen.setEnabled(true);
         }else{
             Session.clearCapture();preview.setImageDrawable(null);preview.setVisibility(View.GONE);
-            captureLabel.setText("No current snapshot. Switch apps and tap Joy • capture.");
+            captureLabel.setText("No current snapshot. Switch apps and tap Buddy.");
             useScreen.setChecked(false);useScreen.setEnabled(false);
         }
     }
     private String languageTag(){return language.getSelectedItemPosition()==0?"ta-IN":"en-IN";}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void listen(){
+        mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",3500);
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,languageTag());
@@ -163,6 +181,7 @@ public final class MainActivity extends Activity {
         return kg!=null && kg.isDeviceLocked();
     }
     private void showReply(String reply) {
+        mood(BuddyFaceView.Mood.HAPPY,"Buddy replied",1800);
         lastReply=reply; output.setText(reply); speak.setEnabled(true);
         if(autoSpeak!=null && autoSpeak.isChecked() && ttsReady && tts!=null) {
             int available=tts.setLanguage(Locale.forLanguageTag(languageTag()));
@@ -183,6 +202,7 @@ public final class MainActivity extends Activity {
                     .setMessage(cmd.value+"\n\nChoose the recipient and press Send in WhatsApp yourself.")
                     .setNegativeButton("Cancel",null).setPositiveButton("Open WhatsApp",(d,w)->launchWhatsApp(cmd.value)).show();
                 return true;
+            case YOUTUBE_SEARCH: searchYouTube(cmd.value); return true;
             case LIST_APPS: chooseApp(""); return true;
             case OPEN_APP: chooseApp(cmd.value); return true;
             case EMAIL_DRAFT: composeDraft(cmd.value,true); return true;
@@ -190,10 +210,20 @@ public final class MainActivity extends Activity {
             default: return false;
         }
     }
+    private void searchYouTube(String query){
+        if(locked()){showReply("Unlock your phone first.");return;}
+        android.net.Uri uri=new android.net.Uri.Builder().scheme("https").authority("www.youtube.com").path("/results").appendQueryParameter("search_query",query).build();
+        Intent i=new Intent(Intent.ACTION_VIEW,uri).setPackage("com.google.android.youtube");
+        try{startActivity(i);showReply("YouTube search: "+query);}
+        catch(ActivityNotFoundException|SecurityException ex){
+            try{startActivity(new Intent(Intent.ACTION_VIEW,uri));showReply("YouTube search opened.");}
+            catch(ActivityNotFoundException|SecurityException ignored){showReply("YouTube is unavailable.");mood(BuddyFaceView.Mood.SAD,"YouTube unavailable",2500);}
+        }
+    }
     private void chooseApp(String name) {
         if(locked()){showReply("Unlock your phone first.");return;}
         java.util.List<AppLauncher.Entry> entries=AppLauncher.find(this,name);
-        if(entries.isEmpty()){showReply("No matching installed launcher app: "+name);return;}
+        if(entries.isEmpty()){showReply("No matching installed launcher app: "+name);mood(BuddyFaceView.Mood.SAD,"App not found",2500);return;}
         if(!name.trim().isEmpty() && entries.size()==1){openApp(entries.get(0));return;}
         String[] labels=new String[entries.size()];
         for(int i=0;i<entries.size();i++)labels[i]=entries.get(i).label+" ("+entries.get(i).packageName+")";
@@ -203,7 +233,7 @@ public final class MainActivity extends Activity {
     private void openApp(AppLauncher.Entry e){
         if(locked()){showReply("Unlock your phone first.");return;}
         if(AppLauncher.open(this,e))showReply(languageTag().equals("ta-IN")?e.label+" திறக்கிறேன்.":"Opening "+e.label+".");
-        else showReply("Unable to open "+e.label+".");
+        else {showReply("Unable to open "+e.label+".");mood(BuddyFaceView.Mood.SAD,"App failed to open",2500);}
     }
     private void composeDraft(String body,boolean email){
         if(locked()){showReply("Unlock your phone first.");return;}
@@ -251,6 +281,8 @@ public final class MainActivity extends Activity {
             }).show();
     }
     private void ask(boolean gem,String k,String m,String p,android.graphics.Bitmap bitmap,String pkg,long stamp){
+        long now=SystemClock.elapsedRealtime();if(now-workWindow>60000){localWork=0;workWindow=now;}localWork++;
+        mood(localWork>=4?BuddyFaceView.Mood.TIRED:BuddyFaceView.Mood.WORK,"Buddy processing",0);
         busy=true;send.setEnabled(false);clearProposal();Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();
         output.setText("Waiting for AI…");speak.setEnabled(false);
         String contextPrompt=bitmap==null && !recent.isEmpty()? "Previous conversation (context only):\n"+String.join("\n",recent)+"\nNew user request: "+p:p;
@@ -271,7 +303,7 @@ public final class MainActivity extends Activity {
             }catch(Exception e){
                 String message=e instanceof java.io.IOException && e.getMessage()!=null && e.getMessage().startsWith("Provider HTTP")?
                     e.getMessage():"Request failed. Check network, API key, model and provider response.";
-                runOnUiThread(()->{if(!isDestroyed()){busy=false;send.setEnabled(true);output.setText(message);}});
+                runOnUiThread(()->{if(!isDestroyed()){busy=false;send.setEnabled(true);output.setText(message);mood(BuddyFaceView.Mood.SAD,"Request failed",2500);}});
             }
         });
     }

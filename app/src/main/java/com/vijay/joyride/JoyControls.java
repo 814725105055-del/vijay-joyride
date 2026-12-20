@@ -15,7 +15,13 @@ import java.util.List;
 public final class JoyControls extends AccessibilityService {
     static JoyControls instance;
     private WindowManager wm;
-    private Button overlay;
+    private BuddyFaceView overlay;
+    private WindowManager.LayoutParams overlayParams;
+    private android.animation.ValueAnimator travel;
+    private boolean executing;
+    private int workCount;
+    private long workWindow;
+    private long moodStamp;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean capturing;
     private boolean paused;
@@ -28,41 +34,94 @@ public final class JoyControls extends AccessibilityService {
     void showOverlay() {
         paused = false;
         if (overlay != null || wm == null) { updateOverlay(); return; }
-        overlay = new Button(this);
-        overlay.setTextSize(13);
-        overlay.setAllCaps(false);
-        overlay.setTextColor(0xffffffff);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xff176b61); bg.setCornerRadius(28 * getResources().getDisplayMetrics().density);
-        overlay.setBackground(bg);
-        overlay.setPadding(18,8,18,8);
+        overlay = new BuddyFaceView(this);
+        overlay.setFloating(true);
+        overlay.setClickable(true);
         overlay.setOnClickListener(v -> {
-            if (Session.pending != null) executeApproved(); else capture();
+            if(executing || capturing)return;
+            if (Session.pending != null) executeApproved(); else {
+                String pkg=rootPackage();
+                if(pkg.equals(getPackageName())) { openBuddyVoice(); }
+                else capture();
+            }
         });
         overlay.setOnLongClickListener(v -> {
-            Session.clearAction(); Session.clearCapture(); paused = true; removeOverlay();
-            toast("Joy paused. Open Vijay Joyride to show the button again.");
+            Session.clearAction(); Session.clearCapture(); paused = true; cancelTravel(); removeOverlay();
+            toast("Buddy paused. Open Buddy to show the icon again.");
             return true;
         });
-        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        int size=dp(68);
+        overlayParams = new WindowManager.LayoutParams(size,size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT);
-        lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-        lp.x = 8;
-        try { wm.addView(overlay, lp); updateOverlay(); }
-        catch (RuntimeException e) { overlay = null; toast("Cannot display Joy button."); }
+        overlayParams.setTitle("BuddyCursor");
+        overlayParams.gravity = Gravity.TOP | Gravity.LEFT;
+        android.graphics.Rect screen=wm.getCurrentWindowMetrics().getBounds();
+        overlayParams.x = Math.max(0,screen.width()-size-dp(7));
+        overlayParams.y = Math.max(0,screen.height()/2-size/2);
+        final int slop=ViewConfiguration.get(this).getScaledTouchSlop();
+        overlay.setOnTouchListener(new View.OnTouchListener(){
+            float x,y; int sx,sy; boolean dragging;
+            @Override public boolean onTouch(View v,MotionEvent e){
+                if(executing){cancelTravel();Session.clearAction();updateOverlay();toast("Action cancelled.");return true;}
+                switch(e.getActionMasked()){
+                    case MotionEvent.ACTION_DOWN:
+                        x=e.getRawX();y=e.getRawY();sx=overlayParams.x;sy=overlayParams.y;dragging=false;return false;
+                    case MotionEvent.ACTION_MOVE:
+                        float dx=e.getRawX()-x,dy=e.getRawY()-y;
+                        if(!dragging && Math.hypot(dx,dy)>slop){dragging=true;v.cancelLongPress();v.setPressed(false);}
+                        if(dragging){moveTo(sx+Math.round(dx),sy+Math.round(dy));return true;}return false;
+                    case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
+                        if(dragging){v.cancelLongPress();v.setPressed(false);dragging=false;return true;}return false;
+                }return false;
+            }
+        });
+        try { wm.addView(overlay, overlayParams); updateOverlay(); }
+        catch (RuntimeException e) { overlay = null; overlayParams=null; toast("Cannot display Buddy icon."); }
+    }
+    private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
+    private void moveTo(int x,int y){
+        if(overlay==null || overlayParams==null)return;
+        android.graphics.Rect b=wm.getCurrentWindowMetrics().getBounds();
+        overlayParams.x=Math.max(0,Math.min(x,Math.max(0,b.width()-overlayParams.width)));
+        overlayParams.y=Math.max(0,Math.min(y,Math.max(0,b.height()-overlayParams.height-dp(28))));
+        try{wm.updateViewLayout(overlay,overlayParams);}catch(RuntimeException ignored){}
+    }
+    private void cancelTravel(){
+        if(travel!=null){travel.removeAllListeners();travel.cancel();travel=null;}
+        executing=false;
+    }
+    private void travelTo(android.graphics.Rect bounds,Runnable finished){
+        if(overlay==null||overlayParams==null){executing=false;toast("Buddy icon unavailable. Nothing done.");return;}
+        final int sx=overlayParams.x,sy=overlayParams.y;
+        // Align the visible cursor's center with the real accessibility node.
+        final int dx=bounds.centerX()-overlayParams.width/2,dy=bounds.centerY()-overlayParams.height/2;
+        travel=android.animation.ValueAnimator.ofFloat(0f,1f);
+        travel.setDuration(550);travel.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        travel.addUpdateListener(a->{float t=(float)a.getAnimatedValue();moveTo(Math.round(sx+(dx-sx)*t),Math.round(sy+(dy-sy)*t));});
+        travel.addListener(new android.animation.AnimatorListenerAdapter(){
+            @Override public void onAnimationEnd(android.animation.Animator animation){travel=null;finished.run();}
+        });
+        travel.start();
+    }
+    void react(BuddyFaceView.Mood mood,String status,long millis){
+        if(overlay==null)return;
+        long stamp=++moodStamp;
+        overlay.setMood(mood,status);
+        if(millis>0)handler.postDelayed(()->{if(stamp==moodStamp&&!executing)updateOverlay();},millis);
     }
     void updateOverlay() {
-        if (overlay == null) return;
+        if (overlay == null || executing) return;
         if (Session.pending != null && SystemClock.elapsedRealtime() > Session.expiresAt) Session.clearAction();
-        overlay.setText(Session.pending == null ? "Joy • capture" : "Joy • run approved");
+        ++moodStamp;
+        overlay.setMood(Session.pending==null?BuddyFaceView.Mood.IDLE:BuddyFaceView.Mood.READY,
+            Session.pending==null?"Buddy • tap to talk • drag to move • hold to pause":"Buddy • tap to run approved action");
     }
     private void removeOverlay() {
         if (overlay != null) {
             try { wm.removeViewImmediate(overlay); } catch (RuntimeException ignored) {}
-            overlay = null;
+            overlay = null; overlayParams=null;
         }
     }
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); }
@@ -98,15 +157,24 @@ public final class JoyControls extends AccessibilityService {
         for (AccessibilityNodeInfo n : nodes(getRootInActiveWindow())) if (n.isVisibleToUser() && n.isPassword()) return true;
         return false;
     }
+    private void openBuddyVoice(){
+        android.app.KeyguardManager kg=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+        if(kg!=null&&kg.isDeviceLocked()){toast("Unlock your phone first.");return;}
+        try{startActivity(new Intent(this,MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra("voiceToken",Session.requestVoice()));}
+        catch(RuntimeException ex){toast("Open Buddy to speak.");}
+    }
     private void capture() {
         if (capturing) return;
         String pkg = rootPackage();
-        if (blocked(pkg) || passwordVisible()) { toast("Open a non-sensitive app first."); return; }
+        if (blocked(pkg) || passwordVisible()) { react(BuddyFaceView.Mood.SAD,"Screen not available",2000); toast("Screen access unavailable. Voice only."); openBuddyVoice(); return; }
         Session.clearCapture(); Session.clearAction();
         capturing = true;
+        react(BuddyFaceView.Mood.WORK,"Capturing screen",0);
         if (overlay != null) overlay.setVisibility(View.INVISIBLE);
         handler.postDelayed(() -> {
-            if (!pkg.equals(rootPackage()) || passwordVisible()) { captureFailed("Screen changed."); return; }
+            if (!pkg.equals(rootPackage()) || blocked(pkg) || passwordVisible()) { captureFailed("Screen changed."); return; }
             try {
                 takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                     @Override public void onSuccess(ScreenshotResult result) {
@@ -119,7 +187,7 @@ public final class JoyControls extends AccessibilityService {
                                 hardware.recycle();
                             }
                         } catch (RuntimeException ignored) {} finally { buffer.close(); }
-                        if (software == null || !pkg.equals(rootPackage()) || passwordVisible() || instance != JoyControls.this || paused) {
+                        if (software == null || !pkg.equals(rootPackage()) || blocked(pkg) || passwordVisible() || instance != JoyControls.this || paused) {
                             captureFailed("Capture unavailable or screen changed."); return;
                         }
                         int w=software.getWidth(), h=software.getHeight();
@@ -133,7 +201,7 @@ public final class JoyControls extends AccessibilityService {
                         try {
                             startActivity(new Intent(JoyControls.this,MainActivity.class)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                .putExtra("capture",true));
+                                .putExtra("capture",true).putExtra("voiceToken",Session.requestVoice()));
                         } catch (RuntimeException e) { toast("Open Vijay Joyride to review capture."); }
                     }
                     @Override public void onFailure(int code) { captureFailed("Android prevented capture ("+code+")."); }
@@ -142,57 +210,85 @@ public final class JoyControls extends AccessibilityService {
         }, 250);
     }
     private void restoreOverlay() { capturing=false; if (overlay!=null && !paused) overlay.setVisibility(View.VISIBLE); updateOverlay(); }
-    private void captureFailed(String reason) { restoreOverlay(); toast(reason); }
+    private void captureFailed(String reason) { restoreOverlay(); react(BuddyFaceView.Mood.SAD,reason,2500); toast(reason); }
+    private AccessibilityNodeInfo findTarget(Session.Action a){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        List<AccessibilityNodeInfo> all=nodes(root);
+        if(a.kind.equals("type")){
+            AccessibilityNodeInfo n=root==null?null:root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            return n!=null&&n.isVisibleToUser()&&n.isEnabled()&&n.isEditable()&&!n.isPassword()?n:null;
+        }
+        ArrayList<AccessibilityNodeInfo> matches=new ArrayList<>();
+        if(a.kind.equals("click")){
+            for(AccessibilityNodeInfo n:all){
+                if(!n.isVisibleToUser()||!n.isEnabled()||n.isPassword())continue;
+                String t=n.getText()==null?"":n.getText().toString().trim();
+                String d=n.getContentDescription()==null?"":n.getContentDescription().toString().trim();
+                if(!a.target.equalsIgnoreCase(t)&&!a.target.equalsIgnoreCase(d))continue;
+                AccessibilityNodeInfo click=n;
+                for(int i=0;i<5&&click!=null&&!click.isClickable();i++)click=click.getParent();
+                if(click!=null&&click.isVisibleToUser()&&click.isEnabled()&&click.isClickable()&&!click.isPassword()&&!matches.contains(click))matches.add(click);
+            }
+        }else if(a.kind.equals("scroll_up")||a.kind.equals("scroll_down")){
+            for(AccessibilityNodeInfo n:all)if(n.isVisibleToUser()&&n.isEnabled()&&n.isScrollable())matches.add(n);
+        }
+        return matches.size()==1?matches.get(0):null;
+    }
+    private boolean stillAllowed(Session.Action a,long deadline){
+        return a!=null&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
+    }
+    private void finishAction(boolean ok,String message){
+        executing=false;
+        react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2200);
+        toast(message);
+    }
     private void executeApproved() {
-        Session.Action a = Session.pending;
-        boolean expired = SystemClock.elapsedRealtime() > Session.expiresAt;
-        Session.clearAction(); updateOverlay();
-        if (a == null || expired || !Session.fresh() || !a.pkg.equals(rootPackage()) || blocked(a.pkg) || passwordVisible()) {
-            toast("Action expired or app changed. Nothing done."); return;
+        if(executing)return;
+        Session.Action a=Session.pending;long deadline=Session.expiresAt;
+        Session.clearAction();
+        if(!stillAllowed(a,deadline)){finishAction(false,"Action expired or app changed. Nothing done.");return;}
+        executing=true;
+        long now=SystemClock.elapsedRealtime();
+        if(now-workWindow>60000){workWindow=now;workCount=0;}
+        workCount++;
+        react(workCount>=4?BuddyFaceView.Mood.TIRED:BuddyFaceView.Mood.WORK,"Buddy working: "+a.kind,0);
+        if(a.kind.equals("home")||a.kind.equals("back")){
+            // These are OS navigation commands, not taps on an app element.
+            handler.postDelayed(()->{
+                if(!executing||paused)return;
+                boolean ok=stillAllowed(a,deadline)&&performGlobalAction(a.kind.equals("home")?GLOBAL_ACTION_HOME:GLOBAL_ACTION_BACK);
+                finishAction(ok,ok?"Navigation complete.":"Navigation cancelled.");
+            },450);
+            return;
         }
-        boolean ok=false;
-        AccessibilityNodeInfo root = getRootInActiveWindow();
-        List<AccessibilityNodeInfo> all = nodes(root);
-        switch (a.kind) {
-            case "back": ok=performGlobalAction(GLOBAL_ACTION_BACK); break;
-            case "home": ok=performGlobalAction(GLOBAL_ACTION_HOME); break;
-            case "click":
-                List<AccessibilityNodeInfo> matches = new ArrayList<>();
-                for (AccessibilityNodeInfo n: all) {
-                    if (!n.isVisibleToUser() || !n.isEnabled() || n.isPassword()) continue;
-                    String t = n.getText()==null ? "" : n.getText().toString().trim();
-                    String d = n.getContentDescription()==null ? "" : n.getContentDescription().toString().trim();
-                    if (!a.target.equalsIgnoreCase(t) && !a.target.equalsIgnoreCase(d)) continue;
-                    AccessibilityNodeInfo click=n;
-                    for (int i=0;i<5 && click!=null && !click.isClickable();i++) click=click.getParent();
-                    if (click!=null && click.isVisibleToUser() && click.isEnabled() && click.isClickable() && !click.isPassword()
-                        && !matches.contains(click)) matches.add(click);
-                }
-                if (matches.size()==1) ok=matches.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                break;
-            case "type":
-                if (root!=null) {
-                    AccessibilityNodeInfo n=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-                    if (n!=null && n.isVisibleToUser() && n.isEnabled() && n.isEditable() && !n.isPassword()) {
-                        Bundle args=new Bundle();
-                        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,a.value);
-                        ok=n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
-                    }
-                }
-                break;
-            case "scroll_up": case "scroll_down":
-                List<AccessibilityNodeInfo> scrollables=new ArrayList<>();
-                for (AccessibilityNodeInfo n:all) if (n.isVisibleToUser() && n.isEnabled() && n.isScrollable()) scrollables.add(n);
-                if (scrollables.size()==1) ok=scrollables.get(0).performAction(a.kind.equals("scroll_down") ?
-                    AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
-                break;
-        }
-        toast(ok ? "Approved action performed." : "No unique compatible control. Nothing else attempted.");
+        AccessibilityNodeInfo node=findTarget(a);
+        if(node==null){finishAction(false,"No unique compatible control. Nothing done.");return;}
+        android.graphics.Rect expected=new android.graphics.Rect();node.getBoundsInScreen(expected);
+        if(expected.isEmpty()){finishAction(false,"Target not visible.");return;}
+        final int window=node.getWindowId();
+        travelTo(expected,()->{
+            if(!executing||paused)return;
+            if(!stillAllowed(a,deadline)){finishAction(false,"Screen changed. Nothing done.");return;}
+            AccessibilityNodeInfo current=findTarget(a);
+            android.graphics.Rect actual=new android.graphics.Rect();
+            if(current!=null)current.getBoundsInScreen(actual);
+            if(current==null||current.getWindowId()!=window||!actual.equals(expected)){finishAction(false,"Target moved. Nothing done.");return;}
+            boolean ok=false;
+            switch(a.kind){
+                case "click": ok=current.performAction(AccessibilityNodeInfo.ACTION_CLICK);break;
+                case "type":
+                    Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,a.value);
+                    ok=current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);break;
+                case "scroll_up":case "scroll_down":
+                    ok=current.performAction(a.kind.equals("scroll_down")?AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);break;
+            }
+            finishAction(ok,ok?"Approved action performed.":"Action could not be performed.");
+        });
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) { /* No event data collection. */ }
-    @Override public void onInterrupt() { Session.clearAction(); Session.clearCapture(); updateOverlay(); }
+    @Override public void onInterrupt() { cancelTravel(); Session.clearAction(); Session.clearCapture(); updateOverlay(); }
     @Override public void onDestroy() {
-        handler.removeCallbacksAndMessages(null); removeOverlay(); Session.clearCapture(); Session.clearAction();
+        handler.removeCallbacksAndMessages(null); cancelTravel(); removeOverlay(); Session.clearCapture(); Session.clearAction();
         if (instance==this) instance=null;
         super.onDestroy();
     }

@@ -5,6 +5,11 @@ import android.os.SystemClock;
 import org.json.JSONObject;
 
 final class Session {
+    private static String voiceToken;
+    static String requestVoice(){voiceToken=java.util.UUID.randomUUID().toString();return voiceToken;}
+    static boolean consumeVoice(String token){
+        boolean match=token!=null&&token.equals(voiceToken);if(match)voiceToken=null;return match;
+    }
     static Bitmap screenshot;
     static String packageName = "";
     static long capturedAt;

@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /** Local intent routing: known commands do not require an external AI or account. */
 final class BuddyCommand {
-    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, CHAT }
+    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, CHAT }
     final Kind kind;
     final String value;
     BuddyCommand(Kind kind,String value){this.kind=kind;this.value=value;}
@@ -39,6 +39,10 @@ final class BuddyCommand {
             String body=text.substring(text.indexOf(':')+1).trim();
             if(!body.isEmpty() && body.length()<=3000)return new BuddyCommand(Kind.SHARE_DRAFT,body);
         }
+        Matcher yt=Pattern.compile("^(?:youtube|யூடியூப்)\\s+(?:search|play|பாட்டு|தேடு)(?:\\s*[:：]\\s*|\\s+)(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
+        if(yt.matches()&&yt.group(1).trim().length()<=300)return new BuddyCommand(Kind.YOUTUBE_SEARCH,yt.group(1).trim());
+        if(lower.equals("youtube")||lower.equals("யூடியூப்"))return new BuddyCommand(Kind.OPEN_APP,"YouTube");
+        if(lower.equals("facebook")||lower.equals("gmail")||lower.equals("instagram")||lower.equals("camera")||lower.equals("calculator"))return new BuddyCommand(Kind.OPEN_APP,text);
         Matcher open=Pattern.compile("^(?:open|launch|start|திற)\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(open.matches() && open.group(1).trim().length()<=80)
             return new BuddyCommand(Kind.OPEN_APP,open.group(1).trim().replaceAll("[?!.]+$",""));

@@ -22,6 +22,9 @@ public final class BuddyCommandTest {
         expect("Buddy email: Hello",BuddyCommand.Kind.EMAIL_DRAFT,"Hello");
         expect("Buddy share: Test",BuddyCommand.Kind.SHARE_DRAFT,"Test");
         expect("Don't open Facebook",BuddyCommand.Kind.CHAT,"Don't open Facebook");
-        System.out.println("15 local command tests passed.");
+        expect("Buddy YouTube",BuddyCommand.Kind.OPEN_APP,"YouTube");
+        expect("Buddy YouTube search: melody",BuddyCommand.Kind.YOUTUBE_SEARCH,"melody");
+        expect("Buddy YouTube play Tamil song",BuddyCommand.Kind.YOUTUBE_SEARCH,"Tamil song");
+        System.out.println("18 local command tests passed.");
     }
 }

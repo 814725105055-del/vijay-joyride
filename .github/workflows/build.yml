@@ -1,4 +1,4 @@
-name: Build Buddy B3 APK
+name: Build Buddy B4 APK
 on:
   workflow_dispatch:
   push:
@@ -32,11 +32,32 @@ jobs:
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B3-debug.apk
-          sha256sum Buddy-B3-debug.apk > Buddy-B3-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B4-debug.apk
+          sha256sum Buddy-B4-debug.apk > Buddy-B4-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B3-APK
+          name: Buddy-B4-APK
           path: |
-            Buddy-B3-debug.apk
-            Buddy-B3-debug.apk.sha256
+            Buddy-B4-debug.apk
+            Buddy-B4-debug.apk.sha256
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Verify floating Buddy on Android 16 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: python3 tests/emulator_b4.py
+      - name: Save emulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Buddy-B4-emulator
+          path: Buddy-B4-emulator.png
+          if-no-files-found: ignore
