@@ -1,6 +1,6 @@
-# Buddy B5 — animated comet-pointer companion
+# Buddy B6 — puffy floating pointer companion
 
-B5 changes B4’s round character into a distinct mint-white curved pointer shape. It remains a small floating Android accessibility overlay with blinking eyes,
+B6 refines the curved pointer into a soft, plump, pearl-mint character with a 60dp floating window, bigger eyes, stronger smiling/crying expressions, breathing and spin. It remains a small floating Android accessibility overlay with blinking eyes,
 smiling, tearful, tired, listening and working expressions. While processing it spins; the same eyes and mouth animate. The Preview Buddy animation button cycles through five expressions without any API key. The animation is
 procedural status feedback, not AI training or actual feelings. Drag it to any
 visible position; tap to open Buddy voice and capture a permitted screen,

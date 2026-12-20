@@ -50,7 +50,7 @@ public final class JoyControls extends AccessibilityService {
             toast("Buddy paused. Open Buddy to show the icon again.");
             return true;
         });
-        int size=dp(68);
+        int size=dp(60);
         overlayParams = new WindowManager.LayoutParams(size,size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
