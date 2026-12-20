@@ -1,4 +1,8 @@
-# Buddy B6 — puffy floating pointer companion
+# Vijay Joyride — Buddy B10
+
+Full Android Java source is in [app/src/main/java/com/vijay/joyride](app/src/main/java/com/vijay/joyride). Automated tests are in [tests](tests), build workflow in [.github/workflows/build.yml](.github/workflows/build.yml). See [CHANGELOG.md](CHANGELOG.md) for version history.
+
+## B6 — puffy floating pointer companion
 
 B6 refines the curved pointer into a soft, plump, pearl-mint character with a 60dp floating window, bigger eyes, stronger smiling/crying expressions, breathing and spin. It remains a small floating Android accessibility overlay with blinking eyes,
 smiling, tearful, tired, listening and working expressions. While processing it spins; the same eyes and mouth animate. The Preview Buddy animation button cycles through five expressions without any API key. The animation is
@@ -54,3 +58,7 @@ Offline-only mode disables Buddy cloud chat and uses Android's on-device recogni
 - https://github.com/google-ai-edge/LiteRT-LM — Apache-2.0 on-device inference runtime. Model license and device support are separate.
 - https://developer.android.com/reference/android/speech/SpeechRecognizer — Android on-device recognition API used now.
 No external source code or model weights are copied into B9. This tiny build intentionally avoids large native LLM/speech model downloads until compatibility can be established.
+
+## B10 — offline teaching form and gesture regression fixes
+
+Use Teach Buddy a shortcut to enter your phrase and either a known command or a canned reply. Review and save. The same restrictions as B9 apply. B10 also explicitly handles touch down, move, up, cancel and long press on the floating cursor, and improves emulator test diagnostics.

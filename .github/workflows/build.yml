@@ -1,4 +1,4 @@
-name: Build Buddy B9 APK
+name: Build Buddy B10 APK
 on:
   workflow_dispatch:
   schedule:
@@ -36,14 +36,14 @@ jobs:
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B9-debug.apk
-          sha256sum Buddy-B9-debug.apk > Buddy-B9-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B10-debug.apk
+          sha256sum Buddy-B10-debug.apk > Buddy-B10-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B9-APK
+          name: Buddy-B10-APK
           path: |
-            Buddy-B9-debug.apk
-            Buddy-B9-debug.apk.sha256
+            Buddy-B10-debug.apk
+            Buddy-B10-debug.apk.sha256
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -57,11 +57,11 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 tests/emulator_b9.py
+          script: python3 tests/emulator_b10.py
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B9-emulator
-          path: Buddy-B9-emulator.png
+          name: Buddy-B10-emulator
+          path: Buddy-B10-emulator.png
           if-no-files-found: ignore

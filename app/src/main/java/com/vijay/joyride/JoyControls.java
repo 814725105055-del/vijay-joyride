@@ -62,19 +62,29 @@ public final class JoyControls extends AccessibilityService {
         overlayParams.y = Math.max(0,screen.height()/2-size/2);
         final int slop=ViewConfiguration.get(this).getScaledTouchSlop();
         overlay.setOnTouchListener(new View.OnTouchListener(){
-            float x,y; int sx,sy; boolean dragging;
+            float x,y; int sx,sy; boolean dragging,held,active;
+            final Runnable hold=()->{
+                if(active&&!dragging&&overlay!=null){held=true;overlay.performLongClick();}
+            };
             @Override public boolean onTouch(View v,MotionEvent e){
-                if(executing){cancelTravel();Session.clearAction();updateOverlay();toast("Action cancelled.");return true;}
+                if(executing){handler.removeCallbacks(hold);active=false;cancelTravel();Session.clearAction();updateOverlay();toast("Action cancelled.");return true;}
                 switch(e.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
-                        x=e.getRawX();y=e.getRawY();sx=overlayParams.x;sy=overlayParams.y;dragging=false;return false;
+                        x=e.getRawX();y=e.getRawY();sx=overlayParams.x;sy=overlayParams.y;
+                        dragging=false;held=false;active=true;handler.postDelayed(hold,ViewConfiguration.getLongPressTimeout());return true;
                     case MotionEvent.ACTION_MOVE:
+                        if(!active||held)return true;
                         float dx=e.getRawX()-x,dy=e.getRawY()-y;
-                        if(!dragging && Math.hypot(dx,dy)>slop){dragging=true;v.cancelLongPress();v.setPressed(false);}
-                        if(dragging){moveTo(sx+Math.round(dx),sy+Math.round(dy));return true;}return false;
-                    case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
-                        if(dragging){v.cancelLongPress();v.setPressed(false);dragging=false;return true;}return false;
-                }return false;
+                        if(!dragging&&Math.hypot(dx,dy)>slop){dragging=true;handler.removeCallbacks(hold);}
+                        if(dragging)moveTo(sx+Math.round(dx),sy+Math.round(dy));return true;
+                    case MotionEvent.ACTION_UP:
+                        handler.removeCallbacks(hold);
+                        if(active&&!dragging&&!held)v.performClick();
+                        active=false;return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        handler.removeCallbacks(hold);active=false;return true;
+                    default:return true;
+                }
             }
         });
         try { wm.addView(overlay, overlayParams); updateOverlay(); }

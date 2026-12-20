@@ -226,10 +226,33 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onStop(){stopOffline();super.onStop();}
     private void teachHelp(){
-        new AlertDialog.Builder(this).setTitle("Teach Buddy offline")
-            .setMessage("Teach: my assistant = Buddy open Gemini\nLearn reply: my nickname = Vijay\n\nSaved only on this phone. Do not save secrets. Existing commands and safety rules cannot be overridden.")
-            .setPositiveButton("Try shortcut",(d,w)->prompt.setText("Teach: my assistant = Buddy open Gemini"))
-            .setNegativeButton("Close",null).show();
+        LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
+        Spinner mode=new Spinner(this);
+        mode.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Run a known command","Speak a saved reply"}));
+        form.addView(mode);
+        EditText phrase=new EditText(this);phrase.setHint("What you will say");phrase.setSingleLine(true);form.addView(phrase);
+        EditText meaning=new EditText(this);meaning.setHint("Buddy open Gemini, or your reply");form.addView(meaning);
+        label(form,"Stored on this phone only. Don't save passwords or payment information.",13,MUTED);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Teach Buddy offline").setView(form)
+            .setNegativeButton("Cancel",null).setPositiveButton("Review",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String p=phrase.getText().toString(),m=meaning.getText().toString();
+            if(p.contains("=")){phrase.setError("Choose a phrase without an equals sign.");return;}
+            LocalLesson lesson=LocalLesson.parse((mode.getSelectedItemPosition()==0?"Teach: ":"Learn reply: ")+p+" = "+m);
+            if(lesson==null){meaning.setError("Use a valid non-financial command or reply; don't override built-in commands.");return;}
+            dialog.dismiss();confirmLesson(lesson);
+        }));
+        dialog.show();
+    }
+    private void confirmLesson(LocalLesson lesson){
+        String id=LocalLesson.key(lesson.phrase);
+        if(lessons.getAll().size()>=100&&!lessons.contains(id)){showReply("100 lesson limit. Forget a lesson first.");return;}
+        new AlertDialog.Builder(this).setTitle("Save this offline lesson?")
+            .setMessage(lesson.phrase+" → "+lesson.answer+"\nStored only on this phone. This may replace an existing lesson.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+                lessons.edit().putString(id,(lesson.reply?"R:":"C:")+lesson.answer).apply();
+                showReply("Learned: "+lesson.phrase);
+            }).show();
     }
     private void showLessons(){
         java.util.List<String> names=new ArrayList<>(lessons.getAll().keySet());
@@ -247,14 +270,7 @@ public final class MainActivity extends Activity {
         if(k.startsWith("teach:")||k.startsWith("learn reply:")||k.startsWith("கற்றுக்கொள்:")||k.startsWith("பதில் கற்றுக்கொள்:")){
             LocalLesson lesson=LocalLesson.parse(raw.value);
             if(lesson==null){showReply("Invalid or protected lesson. Use Teach: phrase = known command, or Learn reply: phrase = reply.");return true;}
-            String id=LocalLesson.key(lesson.phrase);
-            if(lessons.getAll().size()>=100&&!lessons.contains(id)){showReply("100 lesson limit. Forget a lesson first.");return true;}
-            new AlertDialog.Builder(this).setTitle("Save this offline lesson?")
-                .setMessage(lesson.phrase+" → "+lesson.answer+"\nStored only on this phone. This may replace an existing lesson.")
-                .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
-                    lessons.edit().putString(id,(lesson.reply?"R:":"C:")+lesson.answer).apply();
-                    showReply("Learned: "+lesson.phrase);
-                }).show();
+            confirmLesson(lesson);
             return true;
         }
         String saved=lessons.getString(k,"");
