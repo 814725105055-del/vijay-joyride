@@ -1,6 +1,8 @@
-name: Build Buddy B6 APK
+name: Build Buddy B7 APK
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '30 3 * * *'
   push:
     branches: [main]
 permissions:
@@ -26,20 +28,21 @@ jobs:
       - name: Test local Buddy commands
         run: |
           mkdir -p /tmp/buddy-tests
-          javac -encoding UTF-8 -d /tmp/buddy-tests app/src/main/java/com/vijay/joyride/BuddyCommand.java tests/BuddyCommandTest.java
+          javac -encoding UTF-8 -d /tmp/buddy-tests app/src/main/java/com/vijay/joyride/BuddyCommand.java tests/BuddyCommandTest.java app/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyCommandTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.AppSafetyTest
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B6-debug.apk
-          sha256sum Buddy-B6-debug.apk > Buddy-B6-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B7-debug.apk
+          sha256sum Buddy-B7-debug.apk > Buddy-B7-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B6-APK
+          name: Buddy-B7-APK
           path: |
-            Buddy-B6-debug.apk
-            Buddy-B6-debug.apk.sha256
+            Buddy-B7-debug.apk
+            Buddy-B7-debug.apk.sha256
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -53,11 +56,11 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 tests/emulator_b6.py
+          script: python3 tests/emulator_b7.py
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B6-emulator
-          path: Buddy-B6-emulator.png
+          name: Buddy-B7-emulator
+          path: Buddy-B7-emulator.png
           if-no-files-found: ignore

@@ -24,3 +24,6 @@ GitHub Actions builds the debug APK, runs local command tests, checks the APK
 signature and checksum, and tests launch/greeting/cursor dragging on an Android
 16 emulator. Real-device microphone and other app-specific interactions require
 device testing. See workflow results for the actual current test status.
+
+## B7 financial protection
+Payment/UPI/banking apps are excluded from app discovery, direct launch and share destinations. Screen access is denied in detected financial apps, browsers, password fields and screens with recognized payment/banking labels. Browsers can be opened manually or by name but Buddy will not read or control them. Rules are local and best-effort: novel apps and image-only financial content may evade identification. Never use Buddy on financial screens or share financial information. Disable accessibility when not needed. No lock-screen bypass or automatic sending.

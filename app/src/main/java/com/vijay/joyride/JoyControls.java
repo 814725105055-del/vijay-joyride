@@ -139,7 +139,7 @@ public final class JoyControls extends AccessibilityService {
         if(kg!=null && kg.isDeviceLocked())return true;
         return pkg.isEmpty() || pkg.equals(getPackageName()) || pkg.equals("android")
             || pkg.startsWith("com.android.settings") || pkg.contains("permissioncontroller")
-            || pkg.contains("packageinstaller") || pkg.equals("com.android.systemui");
+            || pkg.contains("packageinstaller") || pkg.equals("com.android.systemui") || SafetyGate.screenBlocked(this,pkg);
     }
     private List<AccessibilityNodeInfo> nodes(AccessibilityNodeInfo root) {
         ArrayList<AccessibilityNodeInfo> out = new ArrayList<>();
@@ -154,7 +154,7 @@ public final class JoyControls extends AccessibilityService {
         return out;
     }
     private boolean passwordVisible() {
-        for (AccessibilityNodeInfo n : nodes(getRootInActiveWindow())) if (n.isVisibleToUser() && n.isPassword()) return true;
+        for (AccessibilityNodeInfo n : nodes(getRootInActiveWindow())) if (n.isVisibleToUser() && (n.isPassword() || AppSafety.sensitiveText(n.getText()==null?"":n.getText().toString()) || AppSafety.sensitiveText(n.getContentDescription()==null?"":n.getContentDescription().toString()))) return true;
         return false;
     }
     private void openBuddyVoice(){
@@ -188,7 +188,7 @@ public final class JoyControls extends AccessibilityService {
                             }
                         } catch (RuntimeException ignored) {} finally { buffer.close(); }
                         if (software == null || !pkg.equals(rootPackage()) || blocked(pkg) || passwordVisible() || instance != JoyControls.this || paused) {
-                            captureFailed("Capture unavailable or screen changed."); return;
+                            if(software!=null)software.recycle(); captureFailed("Capture unavailable or screen changed."); return;
                         }
                         int w=software.getWidth(), h=software.getHeight();
                         float scale=Math.min(1f,1600f/Math.max(w,h));
@@ -235,7 +235,7 @@ public final class JoyControls extends AccessibilityService {
         return matches.size()==1?matches.get(0):null;
     }
     private boolean stillAllowed(Session.Action a,long deadline){
-        return a!=null&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
+        return a!=null&&!AppSafety.financial("",a.target)&&!AppSafety.sensitiveText(a.target)&&!AppSafety.sensitiveText(a.value)&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
     }
     private void finishAction(boolean ok,String message){
         executing=false;
@@ -285,7 +285,18 @@ public final class JoyControls extends AccessibilityService {
             finishAction(ok,ok?"Approved action performed.":"Action could not be performed.");
         });
     }
-    @Override public void onAccessibilityEvent(AccessibilityEvent e) { /* No event data collection. */ }
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if(e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName()==null)return;
+        String pkg=e.getPackageName().toString();
+        if(SafetyGate.blockedApp(this,pkg,"") && AppSafety.financial(pkg,packageLabel(pkg))){
+            cancelTravel();Session.clearAction();Session.clearCapture();
+            if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+        }else if(overlay!=null&&!paused&&!capturing)overlay.setVisibility(View.VISIBLE);
+    }
+    private String packageLabel(String pkg){
+        try{return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}
+        catch(RuntimeException|android.content.pm.PackageManager.NameNotFoundException ex){return "";}
+    }
     @Override public void onInterrupt() { cancelTravel(); Session.clearAction(); Session.clearCapture(); updateOverlay(); }
     @Override public void onDestroy() {
         handler.removeCallbacksAndMessages(null); cancelTravel(); removeOverlay(); Session.clearCapture(); Session.clearAction();

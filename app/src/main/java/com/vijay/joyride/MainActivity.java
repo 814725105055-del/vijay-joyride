@@ -104,7 +104,7 @@ public final class MainActivity extends Activity {
         status=label(main,"Checking controls…",14,MUTED);
         button(main,"Enable Android accessibility controls",()->{
             new AlertDialog.Builder(this).setTitle("Enable Joyride Controls?")
-                .setMessage("Android grants this service access to the screen and UI controls. Joyride only captures when you tap the visible Joy button, asks before sending a snapshot, and performs one approved action at a time. Long-press Joy to pause or disable the service in Settings.")
+                .setMessage("Android grants this service access to the screen and UI controls. Joyride only captures when you tap the visible Joy button, asks before sending a snapshot, and performs one approved action at a time. Long-press Joy to pause or disable the service in Settings. Banking, payment and browser screens are excluded.")
                 .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
                 .setNegativeButton("Cancel",null).show();
         });
@@ -221,14 +221,14 @@ public final class MainActivity extends Activity {
         if(locked()){showReply("Unlock your phone first.");return;}
         android.net.Uri uri=new android.net.Uri.Builder().scheme("https").authority("www.youtube.com").path("/results").appendQueryParameter("search_query",query).build();
         Intent i=new Intent(Intent.ACTION_VIEW,uri).setPackage("com.google.android.youtube");
-        try{startActivity(i);showReply("YouTube search: "+query);}
+        try{if(SafetyGate.blockedApp(this,"com.google.android.youtube","YouTube"))throw new ActivityNotFoundException();startActivity(i);showReply("YouTube search: "+query);}
         catch(ActivityNotFoundException|SecurityException ex){
-            try{startActivity(new Intent(Intent.ACTION_VIEW,uri));showReply("YouTube search opened.");}
-            catch(ActivityNotFoundException|SecurityException ignored){showReply("YouTube is unavailable.");mood(BuddyFaceView.Mood.SAD,"YouTube unavailable",2500);}
+            showReply("YouTube is unavailable.");mood(BuddyFaceView.Mood.SAD,"YouTube unavailable",2500);
         }
     }
     private void chooseApp(String name) {
         if(locked()){showReply("Unlock your phone first.");return;}
+        if(AppSafety.financial("",name)){showReply("Buddy does not access payment or banking apps.");return;}
         java.util.List<AppLauncher.Entry> entries=AppLauncher.find(this,name);
         if(entries.isEmpty()){showReply("No matching installed launcher app: "+name);mood(BuddyFaceView.Mood.SAD,"App not found",2500);return;}
         if(!name.trim().isEmpty() && entries.size()==1){openApp(entries.get(0));return;}
@@ -251,14 +251,32 @@ public final class MainActivity extends Activity {
                 Intent intent=email?new Intent(Intent.ACTION_SENDTO,android.net.Uri.parse("mailto:")):
                     new Intent(Intent.ACTION_SEND).setType("text/plain");
                 intent.putExtra(Intent.EXTRA_TEXT,body);
-                try{startActivity(Intent.createChooser(intent,email?"Choose mail app":"Choose sharing app"));}
-                catch(ActivityNotFoundException|SecurityException e){showReply("No compatible app available.");}
+                chooseSafeDestination(intent,email?"Choose mail app":"Choose sharing app");
             }).show();
+    }
+    private void chooseSafeDestination(Intent intent,String title){
+        android.content.pm.PackageManager pm=getPackageManager();
+        java.util.List<android.content.pm.ResolveInfo> safe=new ArrayList<>();
+        java.util.List<String> labels=new ArrayList<>();
+        for(android.content.pm.ResolveInfo r:pm.queryIntentActivities(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)){
+            if(r.activityInfo==null||!r.activityInfo.exported)continue;
+            String label=r.loadLabel(pm).toString(), pkg=r.activityInfo.packageName;
+            if(pkg.equals(getPackageName())||SafetyGate.blockedApp(this,pkg,label))continue;
+            safe.add(r);labels.add(label);
+        }
+        if(safe.isEmpty()){showReply("No compatible non-financial app available.");return;}
+        new AlertDialog.Builder(this).setTitle(title).setItems(labels.toArray(new String[0]),(d,index)->{
+            android.content.pm.ActivityInfo a=safe.get(index).activityInfo;
+            if(locked()||SafetyGate.blockedApp(this,a.packageName,labels.get(index)))return;
+            try{startActivity(intent.setComponent(new ComponentName(a.packageName,a.name)));}
+            catch(ActivityNotFoundException|SecurityException e){showReply("App unavailable.");}
+        }).setNegativeButton("Cancel",null).show();
     }
     private void launchWhatsApp(String message){
         if(locked()){showReply("Unlock your phone first.");return;}
         String[] packages={"com.whatsapp","com.whatsapp.w4b"};
         for(String pkg:packages){
+            if(SafetyGate.blockedApp(this,pkg,"WhatsApp"))continue;
             Intent launch=message==null?getPackageManager().getLaunchIntentForPackage(pkg):
                 new Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg).putExtra(Intent.EXTRA_TEXT,message);
             if(launch!=null){
@@ -272,6 +290,7 @@ public final class MainActivity extends Activity {
         if(busy)return;
         String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
+        if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
         if(handleLocal(p))return;
         if(k.isEmpty()||m.isEmpty()){showReply(languageTag().equals("ta-IN")?"நான் இங்கதான் இருக்கேன்! பொதுவான கேள்விகளுக்கு இலவச Gemini API key ஒன்றை இணைக்கவும். Apps திறக்கவும், நேரம் சொல்லவும் API key தேவையில்லை.":"I’m here! Connect a free-tier Gemini API key for general chat. Opening installed apps and telling the time need no AI key.");return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
@@ -302,7 +321,7 @@ public final class MainActivity extends Activity {
                     if(isDestroyed())return;
                     busy=false;send.setEnabled(true);showReply(reply);
                     if(bitmap==null){ recent.addLast("User: "+p+"\nBuddy: "+reply); while(recent.size()>3)recent.removeFirst(); }
-                    if(action!=null && Session.fresh() && Session.capturedAt==stamp){
+                    if(action!=null && !AppSafety.financial("",action.target) && !AppSafety.sensitiveText(action.target) && !AppSafety.sensitiveText(action.value) && Session.fresh() && Session.capturedAt==stamp){
                         proposal=action;proposalCapture=stamp;proposalLabel.setText("Proposed action:\n"+action.description());
                         approve.setVisibility(View.VISIBLE);proposalLabel.setVisibility(View.VISIBLE);
                     }

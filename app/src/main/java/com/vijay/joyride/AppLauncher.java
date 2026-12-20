@@ -27,6 +27,7 @@ final class AppLauncher {
         }
     }
     static List<Entry> find(Context context,String query){
+        if(AppSafety.financial("",query))return Collections.emptyList();
         PackageManager pm=context.getPackageManager();
         Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> activities=pm.queryIntentActivities(launcher,0);
@@ -37,7 +38,8 @@ final class AppLauncher {
             String pkg=r.activityInfo.packageName, name=r.activityInfo.name;
             if(pkg.equals(context.getPackageName()) || !seen.add(pkg+"/"+name))continue;
             CharSequence label=r.loadLabel(pm);
-            all.add(new Entry(label==null?pkg:label.toString(),pkg,name));
+            if(!SafetyGate.blockedApp(context,pkg,label==null?pkg:label.toString()))
+                all.add(new Entry(label==null?pkg:label.toString(),pkg,name));
         }
         all.sort(Comparator.comparing(e->e.label.toLowerCase(Locale.ROOT)));
         String q=normalized(alias(query));
@@ -51,6 +53,7 @@ final class AppLauncher {
         return !exact.isEmpty()?exact:partial;
     }
     static boolean open(Context context,Entry e){
+        if(SafetyGate.blockedApp(context,e.packageName,e.label))return false;
         Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .setComponent(new ComponentName(e.packageName,e.activity)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         try {context.startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}
