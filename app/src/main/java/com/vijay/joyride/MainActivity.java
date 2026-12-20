@@ -1,0 +1,301 @@
+package com.vijay.joyride;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.Color;
+import android.os.*;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.text.InputType;
+import android.view.*;
+import android.widget.*;
+import org.json.JSONObject;
+import java.util.*;
+import java.util.concurrent.*;
+
+public final class MainActivity extends Activity {
+    private static final int VOICE=42;
+    private static final int TEAL=0xff176b61, INK=0xff17312c, MUTED=0xff536963;
+    private EditText key, model, prompt;
+    private Spinner provider, language;
+    private TextView status, output, captureLabel, proposalLabel;
+    private ImageView preview;
+    private Button send, approve, discard, speak;
+    private Switch useScreen, autoSpeak;
+    private final ArrayDeque<String> recent = new ArrayDeque<>();
+    private Session.Action proposal;
+    private long proposalCapture;
+    private String lastReply="";
+    private TextToSpeech tts;
+    private boolean ttsReady, busy;
+    private final ExecutorService network=Executors.newSingleThreadExecutor();
+    private final Handler handler=new Handler(Looper.getMainLooper());
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        ScrollView scroll=new ScrollView(this);
+        scroll.setFillViewport(true); scroll.setBackgroundColor(0xfff3f7f5);
+        LinearLayout main=new LinearLayout(this); main.setOrientation(LinearLayout.VERTICAL);
+        main.setPadding(dp(20),dp(20),dp(20),dp(24)); main.setFitsSystemWindows(true);
+        scroll.addView(main); setContentView(scroll);
+        scroll.setOnApplyWindowInsetsListener((v,insets)->{
+            android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+            scroll.setPadding(i.left,i.top,i.right,i.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        TextView heading=label(main,"Buddy",30,INK);
+        heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        label(main,"உன் குரல், உன் உதவியாளர் • Voice assistant",15,MUTED);
+        section(main,"Talk to Buddy");
+        language=new Spinner(this);
+        language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Tamil (India)","English (India)"}));
+        main.addView(language);
+        prompt=field(main,"Ask a question or request an action…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        prompt.setMinLines(3); prompt.setSaveEnabled(false);
+        button(main,"🎙 Speak to Buddy",this::listen);
+        autoSpeak=new Switch(this); autoSpeak.setText("Speak replies aloud"); autoSpeak.setChecked(true); main.addView(autoSpeak);
+        send=button(main,"Send",this::confirmSend);
+        button(main,"Browse installed apps",()->chooseApp(""));
+        output=label(main,"",16,INK); output.setTextIsSelectable(true);
+        speak=button(main,"Read response aloud",()->{
+            if (ttsReady && !lastReply.isEmpty()) {
+                int avail=tts.setLanguage(Locale.forLanguageTag(languageTag()));
+                if (avail>=TextToSpeech.LANG_AVAILABLE) tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
+                else toast("Install a compatible text-to-speech language.");
+            } else toast("No response or speech engine not ready.");
+        });
+        speak.setEnabled(false);
+        proposalLabel=label(main,"",16,INK); proposalLabel.setTextIsSelectable(true);
+        approve=button(main,"Approve one action and return to app",this::approveAction);
+        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction(); clearProposal(); if(JoyControls.instance!=null)JoyControls.instance.updateOverlay(); toast("Action cancelled.");});
+        button(main,"Clear conversation",()->{recent.clear();lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
+        section(main,"Connection");
+        provider=new Spinner(this);
+        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Gemini (free-tier eligible)","OpenAI"}));
+        main.addView(provider);
+        model=field(main,"Model ID",InputType.TYPE_CLASS_TEXT);
+        model.setText("gemini-3.1-flash-lite");
+        provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id) {
+                model.setText(pos==0?"gemini-3.1-flash-lite":"gpt-4o-mini"); if (key!=null) key.setText(""); recent.clear();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){}
+        });
+        key=field(main,"API key (session only)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        key.setSaveEnabled(false);
+        model.setSaveEnabled(false);
+        label(main,"Personal testing only. Your key and approved requests go directly to the selected provider. API billing is separate from ChatGPT.",13,MUTED);
+        section(main,"Screen access");
+        status=label(main,"Checking controls…",14,MUTED);
+        button(main,"Enable Android accessibility controls",()->{
+            new AlertDialog.Builder(this).setTitle("Enable Joyride Controls?")
+                .setMessage("Android grants this service access to the screen and UI controls. Joyride only captures when you tap the visible Joy button, asks before sending a snapshot, and performs one approved action at a time. Long-press Joy to pause or disable the service in Settings.")
+                .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setNegativeButton("Cancel",null).show();
+        });
+        button(main,"Show Joy capture button",()->{
+            if (JoyControls.instance==null) toast("Enable accessibility controls first.");
+            else { JoyControls.instance.showOverlay(); toast("Switch to another app, then tap Joy • capture."); }
+        });
+        captureLabel=label(main,"No snapshot. Switch apps and tap Joy • capture.",14,MUTED);
+        preview=new ImageView(this); preview.setAdjustViewBounds(true); preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        main.addView(preview,new LinearLayout.LayoutParams(-1,dp(260))); preview.setVisibility(View.GONE);
+        useScreen=new Switch(this); useScreen.setText("Include this snapshot in the next request"); useScreen.setChecked(false); main.addView(useScreen);
+        button(main,"Discard snapshot",()->{Session.clearCapture();Session.clearAction();clearProposal(); refreshCapture();});
+        clearProposal();
+        tts=new TextToSpeech(this,s->ttsReady=s==TextToSpeech.SUCCESS);
+        refreshCapture();
+        handler.postDelayed(expiryCheck,1000);
+    }
+    private final Runnable expiryCheck=new Runnable(){
+        @Override public void run() {
+            if (!Session.fresh() && preview!=null && preview.getVisibility()==View.VISIBLE) { clearProposal(); refreshCapture(); }
+            handler.postDelayed(this,1000);
+        }
+    };
+    @Override protected void onResume(){super.onResume(); if(status!=null) refreshCapture();}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); useScreen.setChecked(false); refreshCapture();}
+    private int dp(int n){return (int)(n*getResources().getDisplayMetrics().density+.5f);}
+    private TextView label(LinearLayout parent,String s,int sp,int color){
+        TextView t=new TextView(this);t.setText(s);t.setTextSize(sp);t.setTextColor(color); t.setPadding(0,dp(8),0,dp(8));parent.addView(t);return t;
+    }
+    private void section(LinearLayout main,String s){TextView t=label(main,s,20,TEAL);t.setTypeface(null,android.graphics.Typeface.BOLD);t.setPadding(0,dp(23),0,dp(8));}
+    private EditText field(LinearLayout parent,String hint,int type){
+        EditText e=new EditText(this); e.setHint(hint);e.setTextColor(INK);e.setInputType(type);e.setSaveEnabled(false); parent.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
+    }
+    private Button button(LinearLayout parent,String title,Runnable action){
+        Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setOnClickListener(v->action.run());parent.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
+    }
+    private void refreshCapture(){
+        status.setText(JoyControls.instance==null?"Controls disabled":"Controls connected • long-press Joy to pause");
+        if(Session.fresh()){
+            preview.setImageBitmap(Session.screenshot);preview.setVisibility(View.VISIBLE);
+            captureLabel.setText("Snapshot: "+Session.packageName+" • review before sending");
+            useScreen.setEnabled(true);
+        }else{
+            Session.clearCapture();preview.setImageDrawable(null);preview.setVisibility(View.GONE);
+            captureLabel.setText("No current snapshot. Switch apps and tap Joy • capture.");
+            useScreen.setChecked(false);useScreen.setEnabled(false);
+        }
+    }
+    private String languageTag(){return language.getSelectedItemPosition()==0?"ta-IN":"en-IN";}
+    private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+    private void listen(){
+        Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,languageTag());
+        i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Say Buddy, then your command");
+        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
+        try{startActivityForResult(i,VOICE);}catch(ActivityNotFoundException e){toast("Install a speech recognition app or type your command.");}
+    }
+    @Override protected void onActivityResult(int r,int result,Intent data){
+        super.onActivityResult(r,result,data);
+        if(r==VOICE && result==RESULT_OK && data!=null){
+            ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if(words!=null && !words.isEmpty()){ prompt.setText(words.get(0)); if(!busy) confirmSend(); }
+        }
+    }
+    private boolean locked() {
+        KeyguardManager kg=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+        return kg!=null && kg.isDeviceLocked();
+    }
+    private void showReply(String reply) {
+        lastReply=reply; output.setText(reply); speak.setEnabled(true);
+        if(autoSpeak!=null && autoSpeak.isChecked() && ttsReady && tts!=null) {
+            int available=tts.setLanguage(Locale.forLanguageTag(languageTag()));
+            if(available>=TextToSpeech.LANG_AVAILABLE) tts.speak(reply,TextToSpeech.QUEUE_FLUSH,null,"buddy");
+        }
+    }
+    private boolean handleLocal(String original) {
+        BuddyCommand cmd=BuddyCommand.parse(original);
+        boolean tamil=languageTag().equals("ta-IN");
+        switch(cmd.kind){
+            case GREET: showReply(tamil?"சொல்லு விஜய், என்ன உதவி வேண்டும்?":"Yes Vijay, what can I do for you?"); return true;
+            case TIME: showReply((tamil?"இப்போது நேரம் ":"It is ")+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new java.util.Date())); return true;
+            case DATE: showReply(java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(new java.util.Date())); return true;
+            case OPEN_WHATSAPP: case DRAFT_WHATSAPP:
+                if(locked()){showReply(tamil?"முதலில் போனை unlock செய்.":"Please unlock your phone first.");return true;}
+                if(cmd.kind==BuddyCommand.Kind.OPEN_WHATSAPP){launchWhatsApp(null);return true;}
+                new AlertDialog.Builder(this).setTitle(tamil?"WhatsApp செய்தி":"WhatsApp message")
+                    .setMessage(cmd.value+"\n\nChoose the recipient and press Send in WhatsApp yourself.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Open WhatsApp",(d,w)->launchWhatsApp(cmd.value)).show();
+                return true;
+            case LIST_APPS: chooseApp(""); return true;
+            case OPEN_APP: chooseApp(cmd.value); return true;
+            case EMAIL_DRAFT: composeDraft(cmd.value,true); return true;
+            case SHARE_DRAFT: composeDraft(cmd.value,false); return true;
+            default: return false;
+        }
+    }
+    private void chooseApp(String name) {
+        if(locked()){showReply("Unlock your phone first.");return;}
+        java.util.List<AppLauncher.Entry> entries=AppLauncher.find(this,name);
+        if(entries.isEmpty()){showReply("No matching installed launcher app: "+name);return;}
+        if(!name.trim().isEmpty() && entries.size()==1){openApp(entries.get(0));return;}
+        String[] labels=new String[entries.size()];
+        for(int i=0;i<entries.size();i++)labels[i]=entries.get(i).label+" ("+entries.get(i).packageName+")";
+        new AlertDialog.Builder(this).setTitle(name.isEmpty()?"Installed apps":"Choose the app")
+            .setItems(labels,(d,index)->openApp(entries.get(index))).setNegativeButton("Cancel",null).show();
+    }
+    private void openApp(AppLauncher.Entry e){
+        if(locked()){showReply("Unlock your phone first.");return;}
+        if(AppLauncher.open(this,e))showReply(languageTag().equals("ta-IN")?e.label+" திறக்கிறேன்.":"Opening "+e.label+".");
+        else showReply("Unable to open "+e.label+".");
+    }
+    private void composeDraft(String body,boolean email){
+        if(locked()){showReply("Unlock your phone first.");return;}
+        new AlertDialog.Builder(this).setTitle(email?"Review email draft":"Review shared text")
+            .setMessage(body+"\n\nSelect the destination and review before sending.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose app",(d,w)->{
+                if(locked())return;
+                Intent intent=email?new Intent(Intent.ACTION_SENDTO,android.net.Uri.parse("mailto:")):
+                    new Intent(Intent.ACTION_SEND).setType("text/plain");
+                intent.putExtra(Intent.EXTRA_TEXT,body);
+                try{startActivity(Intent.createChooser(intent,email?"Choose mail app":"Choose sharing app"));}
+                catch(ActivityNotFoundException|SecurityException e){showReply("No compatible app available.");}
+            }).show();
+    }
+    private void launchWhatsApp(String message){
+        if(locked()){showReply("Unlock your phone first.");return;}
+        String[] packages={"com.whatsapp","com.whatsapp.w4b"};
+        for(String pkg:packages){
+            Intent launch=message==null?getPackageManager().getLaunchIntentForPackage(pkg):
+                new Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg).putExtra(Intent.EXTRA_TEXT,message);
+            if(launch!=null){
+                try{startActivity(launch);showReply(message==null?(languageTag().equals("ta-IN")?"WhatsApp திறக்கிறேன்.":"Opening WhatsApp."):"Choose the recipient and review the message before sending.");return;}
+                catch(ActivityNotFoundException|SecurityException ignored){}
+            }
+        }
+        showReply("WhatsApp is not installed or unavailable.");
+    }
+    private void confirmSend(){
+        if(busy)return;
+        String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
+        if(p.isEmpty()){toast("Say or type a command.");return;}
+        if(handleLocal(p))return;
+        if(k.isEmpty()||m.isEmpty()){showReply(languageTag().equals("ta-IN")?"நான் இங்கதான் இருக்கேன்! பொதுவான கேள்விகளுக்கு இலவச Gemini API key ஒன்றை இணைக்கவும். Apps திறக்கவும், நேரம் சொல்லவும் API key தேவையில்லை.":"I’m here! Connect a free-tier Gemini API key for general chat. Opening installed apps and telling the time need no AI key.");return;}
+        if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
+        boolean gem=provider.getSelectedItemPosition()==0;
+        boolean attach=useScreen.isChecked() && Session.fresh();
+        android.graphics.Bitmap bitmap=attach?Session.screenshot:null;
+        String pkg=attach?Session.packageName:""; long stamp=attach?Session.capturedAt:0;
+        new AlertDialog.Builder(this).setTitle("Send to "+(gem?"Gemini":"OpenAI")+"?")
+            .setMessage("This sends your command"+(attach?" and the displayed snapshot from "+pkg:" (no screen image)")+
+                " to the selected AI provider. Up to three recent text exchanges may be included for context. Do not include confidential information. Free-tier limits or API charges may apply.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Send",(d,w)->{
+                if(attach && (!Session.fresh()||Session.capturedAt!=stamp)){toast("Snapshot expired. Capture again.");return;}
+                ask(gem,k,m,p,bitmap,pkg,stamp);
+            }).show();
+    }
+    private void ask(boolean gem,String k,String m,String p,android.graphics.Bitmap bitmap,String pkg,long stamp){
+        busy=true;send.setEnabled(false);clearProposal();Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();
+        output.setText("Waiting for AI…");speak.setEnabled(false);
+        String contextPrompt=bitmap==null && !recent.isEmpty()? "Previous conversation (context only):\n"+String.join("\n",recent)+"\nNew user request: "+p:p;
+        network.submit(()->{
+            try{
+                JSONObject result=AiClient.ask(gem,k,m,contextPrompt,bitmap);
+                String reply=result.optString("reply","No answer provided.");
+                Session.Action action=Session.Action.parse(result.optJSONObject("action"),pkg);
+                runOnUiThread(()->{
+                    if(isDestroyed())return;
+                    busy=false;send.setEnabled(true);showReply(reply);
+                    if(bitmap==null){ recent.addLast("User: "+p+"\nBuddy: "+reply); while(recent.size()>3)recent.removeFirst(); }
+                    if(action!=null && Session.fresh() && Session.capturedAt==stamp){
+                        proposal=action;proposalCapture=stamp;proposalLabel.setText("Proposed action:\n"+action.description());
+                        approve.setVisibility(View.VISIBLE);proposalLabel.setVisibility(View.VISIBLE);
+                    }
+                });
+            }catch(Exception e){
+                String message=e instanceof java.io.IOException && e.getMessage()!=null && e.getMessage().startsWith("Provider HTTP")?
+                    e.getMessage():"Request failed. Check network, API key, model and provider response.";
+                runOnUiThread(()->{if(!isDestroyed()){busy=false;send.setEnabled(true);output.setText(message);}});
+            }
+        });
+    }
+    private void approveAction(){
+        if(proposal==null || !Session.fresh() || proposalCapture!=Session.capturedAt || JoyControls.instance==null){
+            clearProposal();toast("Capture again and request a new action.");return;
+        }
+        Session.Action a=proposal;
+        new AlertDialog.Builder(this).setTitle("Approve this one action?")
+            .setMessage(a.description()+"\n\nOnly approve if you recognize the target and intend this action. Return to the original screen, then tap Joy • run approved within 45 seconds. No action will run until that tap.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Arm action",(d,w)->{
+                if(JoyControls.instance==null || !Session.fresh() || proposalCapture!=Session.capturedAt)return;
+                JoyControls.instance.arm(a);clearProposal();moveTaskToBack(true);
+            }).show();
+    }
+    private void clearProposal(){
+        proposal=null;proposalCapture=0;
+        if(proposalLabel!=null){proposalLabel.setText("");proposalLabel.setVisibility(View.GONE);}
+        if(approve!=null)approve.setVisibility(View.GONE);
+    }
+    @Override protected void onDestroy(){
+        handler.removeCallbacksAndMessages(null);network.shutdownNow();
+        if(tts!=null){tts.stop();tts.shutdown();}
+        super.onDestroy();
+    }
+}

@@ -1,0 +1,58 @@
+package com.vijay.joyride;
+
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import java.util.*;
+
+final class AppLauncher {
+    static final class Entry {
+        final String label, packageName, activity;
+        Entry(String label,String pkg,String activity){this.label=label;this.packageName=pkg;this.activity=activity;}
+    }
+    private static String normalized(String s){
+        return s.trim().toLowerCase(Locale.ROOT).replaceAll("[\\s._-]+","");
+    }
+    private static String alias(String s){
+        switch(normalized(s)){
+            case "ஃபேஸ்புக்": case "பேஸ்புக்": case "facebook": return "Facebook";
+            case "ஜிமெயில்": case "ஜிமெய்ல்": case "gmail": return "Gmail";
+            case "மெயில்": case "மின்னஞ்சல்": case "mail": case "email": return "mail";
+            case "யூடியூப்": return "YouTube";
+            case "இன்ஸ்டாகிராம்": return "Instagram";
+            case "வாட்ஸ்அப்": case "வாட்ஸப்": return "WhatsApp";
+            case "கேமரா": return "Camera";
+            case "கால்குலேட்டர்": return "Calculator";
+            default:return s;
+        }
+    }
+    static List<Entry> find(Context context,String query){
+        PackageManager pm=context.getPackageManager();
+        Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> activities=pm.queryIntentActivities(launcher,0);
+        ArrayList<Entry> all=new ArrayList<>();
+        HashSet<String> seen=new HashSet<>();
+        for(ResolveInfo r:activities){
+            if(r.activityInfo==null || !r.activityInfo.exported || !r.activityInfo.enabled)continue;
+            String pkg=r.activityInfo.packageName, name=r.activityInfo.name;
+            if(pkg.equals(context.getPackageName()) || !seen.add(pkg+"/"+name))continue;
+            CharSequence label=r.loadLabel(pm);
+            all.add(new Entry(label==null?pkg:label.toString(),pkg,name));
+        }
+        all.sort(Comparator.comparing(e->e.label.toLowerCase(Locale.ROOT)));
+        String q=normalized(alias(query));
+        if(q.isEmpty())return all;
+        ArrayList<Entry> exact=new ArrayList<>(), partial=new ArrayList<>();
+        for(Entry e:all){
+            String label=normalized(e.label), pkg=normalized(e.packageName);
+            if(label.equals(q)||pkg.equals(q))exact.add(e);
+            else if(label.contains(q)||pkg.contains(q))partial.add(e);
+        }
+        return !exact.isEmpty()?exact:partial;
+    }
+    static boolean open(Context context,Entry e){
+        Intent i=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(new ComponentName(e.packageName,e.activity)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {context.startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}
+    }
+}
