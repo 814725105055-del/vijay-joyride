@@ -70,7 +70,9 @@ jobs:
           tap(send)
           time.sleep(2)
           root=snapshot()
-          assert find(root,lambda a:"என்ன உதவி வேண்டும்" in a.get("text","") or "what can I do for you" in a.get("text","").lower()),"Local greeting missing"
+          greeting=find(root,lambda a:"என்ன உதவி வேண்டும்" in a.get("text","") or "what can I do for you" in a.get("text","").lower())
+          assert greeting is not None,"Local greeting missing"
+          print("Greeting:",greeting.attrib.get("text"))
           print("PASS: offline Buddy greeting received.")
           assert adb("shell","pidof","com.vijay.joyride").strip(),"Buddy process stopped"
           logs=adb("logcat","-d","-s","AndroidRuntime:E")
