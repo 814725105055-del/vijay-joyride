@@ -34,9 +34,9 @@ final class SpokenCommands {
         if(low.matches("(?:photo|photos|image|picture|போட்டோ|போட்டோஸ்|படம்|புகைப்படம்)\\s+(?:share|send|அனுப்பு|ஷேர் பண்ணு|செண்ட் பண்ணு|send pannu)")||
            low.matches("(?:share|send|அனுப்பு)\\s+(?:a\\s+)?(?:photo|image|picture|படம்)"))return of(BuddyCommand.Kind.SHARE_PHOTO,"");
         Matcher msg=Pattern.compile("^(?:send\\s+(?:a\\s+)?(?:whatsapp\\s+)?message\\s+to|message)\\s+([^:]{1,70}?)\\s*(?::|\\s+saying\\s+)\\s*(.{1,1000})$",Pattern.CASE_INSENSITIVE|Pattern.DOTALL).matcher(text);
-        if(msg.matches())return of(BuddyCommand.Kind.NAMED_MESSAGE,msg.group(1).trim()+"\\n"+msg.group(2).trim());
+        if(msg.matches())return of(BuddyCommand.Kind.NAMED_MESSAGE,msg.group(1).trim()+"\n"+msg.group(2).trim());
         Matcher tamil=Pattern.compile("^(.{1,60}?)(?:க்கு|கு|கிட்ட| kitte| ku)\\s+(.{1,1000}?)\\s*(?:ன்னு|னு|என்று| nu)\\s*(?:ஒரு\\s+)?(?:மெசேஜ்|மெஸேஜ்|message|செய்தி)\\s*(?:போடு|போடுங்க|அனுப்பு|send|podu)$",Pattern.CASE_INSENSITIVE|Pattern.DOTALL).matcher(text);
-        if(tamil.matches())return of(BuddyCommand.Kind.NAMED_MESSAGE,tamil.group(1).trim()+"\\n"+tamil.group(2).trim());
+        if(tamil.matches())return of(BuddyCommand.Kind.NAMED_MESSAGE,tamil.group(1).trim()+"\n"+tamil.group(2).trim());
         return null;
     }
 }
