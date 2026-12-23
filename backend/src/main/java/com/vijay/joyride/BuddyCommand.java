@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /** Local intent routing: known commands do not require an external AI or account. */
 final class BuddyCommand {
-    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, GOOGLE_SEARCH, UI_TYPE, UI_CLICK, UI_SCROLL_DOWN, UI_SCROLL_UP, UI_HOME, UI_BACK, SHARE_PHOTO, DIAL, CHAT }
+    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, GOOGLE_SEARCH, UI_TYPE, UI_CLICK, UI_SCROLL_DOWN, UI_SCROLL_UP, UI_HOME, UI_BACK, SHARE_PHOTO, NAMED_MESSAGE, DIAL, CHAT }
     final Kind kind;
     final String value;
     BuddyCommand(Kind kind,String value){this.kind=kind;this.value=value;}
@@ -58,6 +58,8 @@ final class BuddyCommand {
         if(yt.matches()&&yt.group(1).trim().length()<=300)return new BuddyCommand(Kind.YOUTUBE_SEARCH,yt.group(1).trim());
         if(lower.equals("youtube")||lower.equals("யூடியூப்"))return new BuddyCommand(Kind.OPEN_APP,"YouTube");
         if(lower.equals("facebook")||lower.equals("gmail")||lower.equals("instagram")||lower.equals("camera")||lower.equals("calculator")||lower.equals("google")||lower.equals("gemini")||lower.equals("chatgpt")||lower.equals("chrome")||lower.equals("கூகுள்")||lower.equals("ஜெமினி")||lower.equals("சாட்ஜிபிடி"))return new BuddyCommand(Kind.OPEN_APP,text);
+        BuddyCommand spoken=SpokenCommands.parse(text);
+        if(spoken!=null)return spoken;
         Matcher open=Pattern.compile("^(?:open|launch|start|திற)\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(open.matches() && open.group(1).trim().length()<=80)
             return new BuddyCommand(Kind.OPEN_APP,open.group(1).trim().replaceAll("[?!.]+$",""));

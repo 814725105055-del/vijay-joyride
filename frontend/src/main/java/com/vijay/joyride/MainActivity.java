@@ -26,6 +26,8 @@ public final class MainActivity extends Activity {
     private LinearLayout settingsPanel,snapshotPanel;
     private Button settingsButton, speakerButton;
     private android.speech.SpeechRecognizer offlineRecognizer;
+    private boolean voiceActive, externalVoice;
+    private long voiceSequence;
     private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44;
     private android.content.SharedPreferences lessons;
     private final ArrayDeque<String> recent = new ArrayDeque<>();
@@ -84,6 +86,7 @@ public final class MainActivity extends Activity {
             settingsPanel.setVisibility(show?View.VISIBLE:View.GONE);settingsButton.setText(show?"Close settings":"Settings");
         });
         settingsButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        Button photoButton=button(quick,"Photo",this::pickPhoto);photoButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         snapshotPanel=new LinearLayout(this);snapshotPanel.setOrientation(LinearLayout.VERTICAL);main.addView(snapshotPanel);
         captureLabel=label(snapshotPanel,"No snapshot",14,MUTED);
         preview=new ImageView(this);preview.setAdjustViewBounds(true);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -194,56 +197,79 @@ public final class MainActivity extends Activity {
     private int languageIndex(){return language==null?0:BuddyLanguage.safe(language.getSelectedItemPosition());}
     private String languageTag(){return BuddyLanguage.recognize(languageIndex());}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
-    private void listen(){
-        if(offlineOnly.isChecked()){listenOffline();return;}
-        mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",3500);
+    private Intent recognitionIntent(){
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,languageTag());
-        i.putExtra(RecognizerIntent.EXTRA_PROMPT,"Say Buddy, then your command");
-        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
-        try{startActivityForResult(i,VOICE);}catch(ActivityNotFoundException e){toast("Install a speech recognition app or type your command.");}
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);
+        i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,offlineOnly.isChecked());
+        return i;
     }
-    private void stopOffline(){
-        if(offlineRecognizer!=null){offlineRecognizer.destroy();offlineRecognizer=null;}
-    }
-    private void listenOffline(){
-        if(Build.VERSION.SDK_INT<31||!android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this)){
-            showReply("On-device speech recognition is unavailable. Type your command offline.");return;
-        }
+    private void listen(){
+        if(voiceActive){toast("Already listening. Finish your command.");return;}
+        if(busy){toast("AI request is still running. Try again shortly.");return;}
+        if(tts!=null)tts.stop();
+        if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},AUDIO_PERMISSION);return;
         }
-        stopOffline();
+        boolean offline=offlineOnly.isChecked();
+        if(offline&&(Build.VERSION.SDK_INT<31||!android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))){
+            output.setText("Offline speech unavailable on this device. Turn off Offline-only or type a command.");return;
+        }
+        if(!offline&&!android.speech.SpeechRecognizer.isRecognitionAvailable(this)){listenSystem();return;}
+        stopOffline();voiceActive=true;long stamp=++voiceSequence;
+        output.setText("Listening… Speak one command.");mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",0);
         try{
-            offlineRecognizer=android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
+            offlineRecognizer=offline?android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this):android.speech.SpeechRecognizer.createSpeechRecognizer(this);
             offlineRecognizer.setRecognitionListener(new android.speech.RecognitionListener(){
-                public void onReadyForSpeech(Bundle b){mood(BuddyFaceView.Mood.LISTEN,"Local microphone",0);}
+                private boolean active(){return voiceActive&&stamp==voiceSequence;}
+                public void onReadyForSpeech(Bundle b){}
                 public void onBeginningOfSpeech(){}
                 public void onRmsChanged(float rms){}
                 public void onBufferReceived(byte[] bytes){}
-                public void onEndOfSpeech(){}
-                public void onError(int error){stopOffline();showReply("Offline speech unavailable for this language/device ("+error+"). Type instead. No online fallback.");}
-                public void onResults(Bundle b){
-                    ArrayList<String> words=b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
-                    stopOffline();
-                    if(words!=null&&!words.isEmpty()){prompt.setText(words.get(0));if(!busy)confirmSend();}
+                public void onEndOfSpeech(){if(active())output.setText("Understanding your command…");}
+                public void onError(int error){
+                    if(!active())return;stopOffline();
+                    String reason=switch(error){
+                        case android.speech.SpeechRecognizer.ERROR_NO_MATCH,android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT->"No speech understood. Tap microphone once and try again.";
+                        case android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY->"Microphone busy. Wait a moment and try again.";
+                        case android.speech.SpeechRecognizer.ERROR_NETWORK,android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT->"Speech network unavailable. Type or try offline voice if installed.";
+                        case android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS->"Microphone permission missing.";
+                        default->"Speech recognition failed ("+error+"). Try typing or change speech language.";
+                    };output.setText(reason);mood(BuddyFaceView.Mood.SAD,"Voice retry",1400);
                 }
-                public void onPartialResults(Bundle b){}
+                public void onResults(Bundle b){
+                    if(!active())return;
+                    ArrayList<String> words=b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    stopOffline();acceptVoice(words);
+                }
+                public void onPartialResults(Bundle b){if(active()){ArrayList<String> w=b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);if(w!=null&&!w.isEmpty())prompt.setText(w.get(0));}}
                 public void onEvent(int event,Bundle b){}
             });
-            Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-            i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,languageTag());
-            i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,true);
-            offlineRecognizer.startListening(i);
-        }catch(RuntimeException e){stopOffline();showReply("Offline speech unavailable. Type instead.");}
+            offlineRecognizer.startListening(recognitionIntent());
+            handler.postDelayed(()->{if(voiceActive&&stamp==voiceSequence){stopOffline();output.setText("Listening timed out. Tap microphone to retry.");mood(BuddyFaceView.Mood.IDLE,"Ready",1200);}},15000);
+        }catch(RuntimeException e){stopOffline();if(!offline)listenSystem();else output.setText("Offline voice unavailable. Type instead.");}
+    }
+    private void listenSystem(){
+        if(voiceActive)return;
+        try{voiceActive=true;externalVoice=true;startActivityForResult(recognitionIntent().putExtra(RecognizerIntent.EXTRA_PROMPT,"Say one command"),VOICE);}
+        catch(RuntimeException e){voiceActive=false;externalVoice=false;output.setText("No speech service available. Type a command.");}
+    }
+    private void acceptVoice(ArrayList<String> words){
+        if(words==null||words.isEmpty()){output.setText("No words recognized. Try again.");return;}
+        prompt.setText(words.get(0));if(!busy)confirmSend();
+    }
+    private void stopOffline(){
+        voiceSequence++;voiceActive=false;
+        if(offlineRecognizer!=null){offlineRecognizer.destroy();offlineRecognizer=null;}
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
-        if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED&&offlineOnly.isChecked())listenOffline();
+        if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)listen();
     }
-    @Override protected void onStop(){stopOffline();super.onStop();}
+    @Override protected void onStop(){if(!externalVoice)stopOffline();super.onStop();}
     private void teachHelp(){
         LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
         Spinner mode=new Spinner(this);
@@ -302,10 +328,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int r,int result,Intent data){
         super.onActivityResult(r,result,data);
         if(r==PHOTO_PICK&&result==RESULT_OK&&data!=null&&data.getData()!=null){sharePickedPhoto(data.getData());return;}
-        if(r==VOICE && result==RESULT_OK && data!=null){
-            ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if(words!=null && !words.isEmpty()){ prompt.setText(words.get(0)); if(!busy) confirmSend(); }
-        }
+        if(r==VOICE){externalVoice=false;voiceActive=false;if(result==RESULT_OK&&data!=null)acceptVoice(data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS));else output.setText("Voice cancelled. Tap microphone to retry.");}
     }
     private boolean locked() {
         KeyguardManager kg=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
@@ -349,6 +372,12 @@ public final class MainActivity extends Activity {
             case EMAIL_DRAFT: composeDraft(cmd.value,true); return true;
             case SHARE_DRAFT: composeDraft(cmd.value,false); return true;
             case SHARE_PHOTO: pickPhoto(); return true;
+            case NAMED_MESSAGE:
+                String[] parts=cmd.value.split("\\n",2);
+                if(parts.length==2&&!locked())new AlertDialog.Builder(this).setTitle("Review message for "+parts[0])
+                    .setMessage(parts[1]+"\n\nIn WhatsApp select "+parts[0]+" and check the recipient before pressing Send.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Open WhatsApp",(d,w)->launchWhatsApp(parts[1])).show();
+                return true;
             case DIAL: openDialer(cmd.value); return true;
             default: return false;
         }
@@ -387,6 +416,13 @@ public final class MainActivity extends Activity {
     private void chooseApp(String name) {
         if(locked()){showReply("Unlock your phone first.");return;}
         if(AppSafety.financial("",name)){showReply("Buddy does not access payment or banking apps.");return;}
+        if(name.equalsIgnoreCase("YouTube")){
+            String pkg="com.google.android.youtube";
+            Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);
+            if(launch!=null&&!SafetyGate.blockedApp(this,pkg,"YouTube")){
+                try{startActivity(launch);showReply(BuddyLanguage.opening(languageIndex(),"YouTube"));return;}catch(RuntimeException ignored){}
+            }
+        }
         java.util.List<AppLauncher.Entry> entries=AppLauncher.find(this,name);
         if(entries.isEmpty()){showReply("No matching installed launcher app: "+name);mood(BuddyFaceView.Mood.SAD,"App not found",2500);return;}
         if(!name.trim().isEmpty() && entries.size()==1){openApp(entries.get(0));return;}
@@ -492,7 +528,7 @@ public final class MainActivity extends Activity {
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
         if(handleLocal(p)||handleLesson(p))return;
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}
-        if(k.isEmpty()||m.isEmpty()){showReply("Local commands work without any account. Say Buddy open ChatGPT or Buddy open Gemini for their normal apps. For AI replies inside Buddy, connect a supported API in Settings.");return;}
+        if(k.isEmpty()||m.isEmpty()){output.setText("Command not recognised: "+p+"\nTry: YouTube open / யூடியூப் போ / டைப் பண்ணு hello / message Sudarsan saying Hi / share photo. These need no API. Edit the recognised words and press Send.");mood(BuddyFaceView.Mood.SAD,"Command needs clarification",2000);return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
         boolean gem=provider.getSelectedItemPosition()==0;
         boolean attach=useScreen.isChecked() && Session.fresh();

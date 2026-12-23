@@ -26,7 +26,7 @@ public final class BuddyCommandTest {
         expect("Buddy YouTube search: melody",BuddyCommand.Kind.YOUTUBE_SEARCH,"melody");
         expect("Buddy YouTube play Tamil song",BuddyCommand.Kind.YOUTUBE_SEARCH,"Tamil song");
         expect("Buddy open Gemini",BuddyCommand.Kind.OPEN_APP,"Gemini");
-        expect("படி ஜெமினி ஓபன் பண்ணு",BuddyCommand.Kind.OPEN_APP,"ஜெமினி");
+        expect("படி ஜெமினி ஓபன் பண்ணு",BuddyCommand.Kind.OPEN_APP,"Gemini");
         expect("Buddy Google",BuddyCommand.Kind.OPEN_APP,"Google");
         expect("Buddy Google search: weather",BuddyCommand.Kind.GOOGLE_SEARCH,"weather");
         expect("படி கூகுள் தேடு சென்னை",BuddyCommand.Kind.GOOGLE_SEARCH,"சென்னை");
@@ -46,6 +46,15 @@ public final class BuddyCommandTest {
         expect("Buddy Google తెరువు",BuddyCommand.Kind.OPEN_APP,"Google");
         expect("Buddy నమస్కారం",BuddyCommand.Kind.GREET,"");
         expect("Don't call +919999999999",BuddyCommand.Kind.CHAT,"Don't call +919999999999");
-        System.out.println("39 local command tests passed.");
+        expect("படி யூட்யூப் போ",BuddyCommand.Kind.OPEN_APP,"YouTube");
+        expect("Buddy YouTube போ",BuddyCommand.Kind.OPEN_APP,"YouTube");
+        expect("யூடியூப் ஓபன் பண்ணுங்க",BuddyCommand.Kind.OPEN_APP,"YouTube");
+        expect("Buddy type charger plug",BuddyCommand.Kind.UI_TYPE,"charger plug");
+        expect("சார்ஜர் பிளக் டைப் பண்ணு",BuddyCommand.Kind.UI_TYPE,"சார்ஜர் பிளக்");
+        expect("சுதர்சனுக்கு ஹாய் என்று மெசேஜ் போடு",BuddyCommand.Kind.NAMED_MESSAGE,"சுதர்சனு\nஹாய்");
+        expect("message Sudarsan saying Hi",BuddyCommand.Kind.NAMED_MESSAGE,"Sudarsan\nHi");
+        expect("போட்டோ செண்ட் பண்ணு",BuddyCommand.Kind.SHARE_PHOTO,"");
+        expect("Don't open YouTube",BuddyCommand.Kind.CHAT,"Don't open YouTube");
+        System.out.println("48 local command tests passed.");
     }
 }

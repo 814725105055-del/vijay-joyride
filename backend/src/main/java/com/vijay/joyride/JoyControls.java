@@ -24,6 +24,7 @@ public final class JoyControls extends AccessibilityService {
     private long moodStamp;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean capturing;
+    private long captureSequence;
     private boolean paused;
     private android.speech.tts.TextToSpeech statusTts;
     private boolean statusReady;
@@ -193,14 +194,18 @@ public final class JoyControls extends AccessibilityService {
         if (blocked(pkg) || passwordVisible()) { react(BuddyFaceView.Mood.SAD,"Screen not available",2000); toast("Screen access unavailable. Voice only."); openBuddyVoice(); return; }
         Session.clearCapture(); Session.clearAction();
         capturing = true;
+        final long attempt=++captureSequence;
+        handler.postDelayed(()->{if(capturing&&captureSequence==attempt)captureFailed("Screen capture timed out. Voice commands remain available.");},3500);
         react(BuddyFaceView.Mood.WORK,"Capturing screen",0);
         if (overlay != null) overlay.setVisibility(View.INVISIBLE);
         handler.postDelayed(() -> {
+            if(!capturing||captureSequence!=attempt)return;
             if (!pkg.equals(rootPackage()) || blocked(pkg) || passwordVisible()) { captureFailed("Screen changed."); return; }
             try {
                 takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                     @Override public void onSuccess(ScreenshotResult result) {
                         HardwareBuffer buffer = result.getHardwareBuffer();
+                        if(!capturing||captureSequence!=attempt){buffer.close();return;}
                         Bitmap software = null;
                         try {
                             Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
@@ -226,13 +231,13 @@ public final class JoyControls extends AccessibilityService {
                                 .putExtra("capture",true).putExtra("voiceToken",Session.requestVoice()));
                         } catch (RuntimeException e) { toast("Open Vijay Joyride to review capture."); }
                     }
-                    @Override public void onFailure(int code) { captureFailed("Android prevented capture ("+code+")."); }
+                    @Override public void onFailure(int code) { if(capturing&&captureSequence==attempt)captureFailed("Android prevented capture ("+code+")."); }
                 });
             } catch (RuntimeException e) { captureFailed("Screen capture unavailable."); }
         }, 250);
     }
     private void restoreOverlay() { capturing=false; if (overlay!=null && !paused) overlay.setVisibility(View.VISIBLE); updateOverlay(); }
-    private void captureFailed(String reason) { restoreOverlay(); react(BuddyFaceView.Mood.SAD,reason,2500); toast(reason); }
+    private void captureFailed(String reason) { restoreOverlay(); Session.clearCapture();react(BuddyFaceView.Mood.SAD,reason,1500);toast(reason);if(instance==this&&!paused)openBuddyVoice(); }
     private AccessibilityNodeInfo findTarget(Session.Action a){
         AccessibilityNodeInfo root=getRootInActiveWindow();
         List<AccessibilityNodeInfo> all=nodes(root);
