@@ -19,6 +19,24 @@ public final class BuddyListenService extends Service {
     private int failures, generation;
     private SpeechFallback fallback;
     private boolean networkAllowed;
+    private boolean receiverRegistered;
+    private final BroadcastReceiver screenReceiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){
+                armedUntil=0;release();
+                if(h!=null)h.removeCallbacksAndMessages(null);
+                if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();
+                getSystemService(NotificationManager.class).notify(ID,notice("Paused while screen is off"));
+            }else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_USER_PRESENT.equals(i.getAction())){
+                h.removeCallbacksAndMessages(null);h.post(BuddyListenService.this::listen);
+            }
+        }
+    };
+    void onWindowChanged(){
+        JoyControls c=JoyControls.instance;
+        if(c!=null&&!c.speechAllowed()){armedUntil=0;release();h.removeCallbacksAndMessages(null);h.postDelayed(this::listen,500);}
+    }
+
     private static final int ID=1601;
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
@@ -31,6 +49,13 @@ public final class BuddyListenService extends Service {
         try{startForeground(ID,notice("Starting Hey Buddy speech…"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);}
         catch(RuntimeException ex){stopSelf();return START_NOT_STICKY;}
         instance=this;
+        if(!receiverRegistered){
+            IntentFilter screen=new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            screen.addAction(Intent.ACTION_SCREEN_ON);screen.addAction(Intent.ACTION_USER_PRESENT);
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(screenReceiver,screen,Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(screenReceiver,screen);
+            receiverRegistered=true;
+        }
         boolean offline=Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
         fallback=new SpeechFallback(BuddyLanguage.recognize(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0)),offline,networkAllowed,SpeechRecognizer.isRecognitionAvailable(this));
         if(fallback.current()==null){terminal("No speech provider available. Open Buddy and choose online fallback, or install a language pack.");return START_NOT_STICKY;}
@@ -41,7 +66,7 @@ public final class BuddyListenService extends Service {
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BuddyListenService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,"buddy_mic").setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Buddy").setContentText(message).setContentIntent(open).setOngoing(true)
+            .setContentTitle("Buddy").setContentText(message).setContentIntent(open).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE)
             .addAction(new Notification.Action.Builder(null,"Stop listening",stop).build()).build();
     }
     void status(String message){
@@ -65,16 +90,17 @@ public final class BuddyListenService extends Service {
         h.postDelayed(this::listen,250);
     }
     void pauseForManual(){manual=true;release();}
-    void resumeAfterManual(){manual=false;h.postDelayed(this::listen,350);}
+    void resumeAfterManual(){if(!manual)return;manual=false;h.postDelayed(this::listen,350);}
     private void release(){
         generation++;listening=false;
         if(recognizer!=null){recognizer.cancel();recognizer.destroy();recognizer=null;}
     }
-    private boolean locked(){KeyguardManager k=getSystemService(KeyguardManager.class);return k!=null&&k.isDeviceLocked();}
+    private boolean locked(){KeyguardManager k=getSystemService(KeyguardManager.class);PowerManager p=getSystemService(PowerManager.class);return (k!=null&&k.isDeviceLocked())||(p!=null&&!p.isInteractive());}
     private void listen(){
         if(stopped||manual||listening)return;
+        if(!getSystemService(PowerManager.class).isInteractive())return;
         if(fallback==null||fallback.current()==null){terminal("Speech provider unavailable.");return;}
-        if(locked()||JoyControls.instance==null||JoyControls.instance.voiceBusy()){
+        if(locked()||JoyControls.instance==null||!JoyControls.instance.speechAllowed()||JoyControls.instance.voiceBusy()){
             armedUntil=0;h.postDelayed(this::listen,500);return;
         }
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return;}
@@ -113,7 +139,7 @@ public final class BuddyListenService extends Service {
                     if(!active())return;
                     listening=false;failures=0;
                     ArrayList<String> words=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if(!locked()&&JoyControls.instance!=null&&JoyControls.instance.voiceAllowed()&&words!=null&&!words.isEmpty()){
+                    if(!locked()&&JoyControls.instance!=null&&JoyControls.instance.speechAllowed()&&words!=null&&!words.isEmpty()){
                         String cmd=WakeCommand.extract(words.get(0),SystemClock.elapsedRealtime()<armedUntil);
                         armedUntil=0;
                         if(cmd!=null){
@@ -133,5 +159,5 @@ public final class BuddyListenService extends Service {
             h.postDelayed(()->{if(listening&&generation==token){release();h.postDelayed(this::listen,300);}},20000);
         }catch(RuntimeException ex){release();if(++failures>=3){advance("Speech provider could not start.");}else h.postDelayed(this::listen,1000);}
     }
-    @Override public void onDestroy(){stopped=true;h.removeCallbacksAndMessages(null);release();if(instance==this)instance=null;super.onDestroy();}
+    @Override public void onDestroy(){stopped=true;h.removeCallbacksAndMessages(null);release();if(receiverRegistered){unregisterReceiver(screenReceiver);receiverRegistered=false;}if(instance==this)instance=null;super.onDestroy();}
 }

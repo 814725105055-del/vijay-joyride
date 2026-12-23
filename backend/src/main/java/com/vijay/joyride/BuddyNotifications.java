@@ -33,13 +33,13 @@ public final class BuddyNotifications extends NotificationListenerService {
                         CharSequence body=message.getText();
                         android.app.Person person=message.getSenderPerson();
                         CharSequence sender=person==null?null:person.getName();
-                        if(body==null||sender==null||AppSafety.sensitiveText(body.toString()))continue;
+                        if(body==null||sender==null||(AppSafety.sensitiveText(body.toString())||PrivacyPolicy.credentials(body.toString())))continue;
                         long stamp=message.getTimestamp();
                         if(stamp>time){time=stamp;found=(conversation==null?title:conversation)+": "+sender+" said "+body;}
                     }
                 }else if(title!=null){
                     CharSequence body=e.getCharSequence(Notification.EXTRA_TEXT);
-                    if(body!=null&&!AppSafety.sensitiveText(body.toString())&&s.getPostTime()>time){time=s.getPostTime();found=title+": "+body;}
+                    if(body!=null&&!(AppSafety.sensitiveText(body.toString())||PrivacyPolicy.credentials(body.toString()))&&s.getPostTime()>time){time=s.getPostTime();found=title+": "+body;}
                 }
             }
         }catch(RuntimeException ex){return null;}

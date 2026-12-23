@@ -9,8 +9,9 @@ public final class SpeechFallbackTest {
         ok(f.next()&&f.current().language().equals("en-US")&&f.current().offline());
         ok(!f.next()&&f.current()==null);
         f=new SpeechFallback("ta-IN",true,true,true);
-        ok(f.current().offline());ok(f.next()&&!f.current().offline()&&f.current().language().equals("ta-IN"));
-        ok(f.next()&&f.current().offline()&&f.current().language().equals("en-IN"));
+        ok(f.current().offline());ok(f.next()&&f.current().offline()&&f.current().language().equals("en-IN"));
+        ok(f.next()&&f.current().offline()&&f.current().language().equals("en-US"));
+        ok(f.next()&&!f.current().offline()&&f.current().language().equals("ta-IN"));
         f=new SpeechFallback("ta-IN",false,true,true);
         ok(f.current()!=null&&!f.current().offline());
         f=new SpeechFallback("ta-IN",false,false,true);ok(f.current()==null);

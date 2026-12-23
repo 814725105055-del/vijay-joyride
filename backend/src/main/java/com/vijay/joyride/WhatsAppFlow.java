@@ -58,23 +58,22 @@ final class WhatsAppFlow {
         if(!c.voiceAllowed()||SystemClock.elapsedRealtime()>end){finish(false,clicked?"Send was pressed, but result is unverified. Check WhatsApp; no retry.":"WhatsApp screen did not match. Nothing sent.");return;}
         AccessibilityNodeInfo root=c.getRootInActiveWindow();
         if(root!=null&&pkg.contentEquals(root.getPackageName())&&c.voiceScreenAllowed()){
-            boolean header=false;AccessibilityNodeInfo entry=null,send=null;int entries=0,sends=0;
+            AccessibilityNodeInfo entry=null,send=null;int entries=0,sends=0,headers=0,exactHeaders=0;
             for(AccessibilityNodeInfo n:c.nodes(root)){
                 if(!n.isVisibleToUser()||!n.isEnabled())continue;
                 String id=v(n), text=t(n);
                 if(id.equals(pkg+":id/conversation_contact_name")){
-                    String digits=text.replaceAll("[^0-9]","");
-                    header=VoiceMessage.normalized(text).equals(VoiceMessage.normalized(name))||digits.equals(number.substring(1));
+                    headers++;if(RecipientGuard.whatsappIdentity(text,name,number))exactHeaders++;
                 }
                 if(id.equals(pkg+":id/entry")&&n.isEditable()&&!n.isPassword()){entry=n;entries++;}
                 if(id.equals(pkg+":id/send")&&n.isClickable()){send=n;sends++;}
             }
-            if(header&&entries==1&&entry!=null){
+            if(headers==1&&exactHeaders==1&&entries==1&&entry!=null){
                 if(clicked&&t(entry).isEmpty()){
                     c.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME);
                     finish(true,"Message submitted to "+name+". Delivery not verified.");return;
                 }
-                if(!clicked&&sends==1&&send!=null&&body.equals(t(entry))){
+                if(send!=null&&RecipientGuard.maySend(clicked,exactHeaders,headers,entries,sends,t(entry),body)){
                     // Recheck target identity and exact prefilled body; send at most once.
                     if(!send.performAction(AccessibilityNodeInfo.ACTION_CLICK)){finish(false,"Send button rejected action.");return;}
                     h.postDelayed(()->poll(token,pkg,name,number,body,SystemClock.elapsedRealtime()+3500,true),180);return;

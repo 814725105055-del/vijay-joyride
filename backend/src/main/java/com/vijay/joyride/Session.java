@@ -1,6 +1,5 @@
 package com.vijay.joyride;
 
-import android.graphics.Bitmap;
 import android.os.SystemClock;
 import org.json.JSONObject;
 
@@ -10,14 +9,13 @@ final class Session {
     static boolean consumeVoice(String token){
         boolean match=token!=null&&token.equals(voiceToken);if(match)voiceToken=null;return match;
     }
-    static Bitmap screenshot;
     static String packageName = "";
     static long capturedAt;
     static Action pending;
     static long expiresAt;
-    static void clearCapture() { screenshot = null; packageName = ""; capturedAt = 0; }
+    static void clearCapture() { packageName = ""; capturedAt = 0; }
     static void clearAction() { pending = null; expiresAt = 0; }
-    static boolean fresh() { return screenshot != null && SystemClock.elapsedRealtime() - capturedAt < 300000; }
+    static boolean fresh() { return !packageName.isEmpty() && capturedAt > 0 && SystemClock.elapsedRealtime() - capturedAt < 60000; }
     static final class Action {
         final String kind, target, value, pkg;
         Action(String kind, String target, String value, String pkg) {
@@ -40,3 +38,4 @@ final class Session {
         }
     }
 }
+

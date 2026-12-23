@@ -23,7 +23,7 @@ class ProjectChecks(unittest.TestCase):
 
     def test_service_capabilities(self):
         controls = ET.parse(ROOT / "frontend/src/main/res/xml/controls.xml").getroot()
-        self.assertEqual(controls.attrib[NS+"canTakeScreenshot"], "true")
+        self.assertEqual(controls.attrib[NS+"canTakeScreenshot"], "false")
         self.assertEqual(controls.attrib[NS+"canRetrieveWindowContent"], "true")
 
     def test_endpoints(self):
@@ -41,6 +41,25 @@ class ProjectChecks(unittest.TestCase):
             and intent.find("category").attrib[NS+"name"]=="android.intent.category.LAUNCHER"
             for intent in queries.findall("intent")))
         self.assertNotIn("android.permission.QUERY_ALL_PACKAGES", (ROOT/"app/src/main/AndroidManifest.xml").read_text())
+
+    def test_privacy_minimization(self):
+        base = ROOT/"backend/src/main/java/com/vijay/joyride"
+        client = (base/"AiClient.java").read_text()
+        self.assertNotIn("input_image",client)
+        self.assertNotIn("inline_data",client)
+        self.assertNotIn("Bitmap",client)
+        self.assertNotIn("takeScreenshot", (base/"JoyControls.java").read_text())
+        self.assertIn("PrivacyPolicy.cloudTextAllowed",client)
+        main = (ROOT/"frontend/src/main/java/com/vijay/joyride/MainActivity.java").read_text()
+        self.assertNotIn("Previous conversation",main)
+        self.assertIn("FLAG_SECURE",main)
+        self.assertIn("PrivacyPolicy.photoDestination",main)
+        model=(ROOT/"frontend/src/main/java/com/vijay/joyride/SpeechModelRecovery.java").read_text()
+        self.assertIn("checkRecognitionSupport",model)
+        self.assertIn("triggerModelDownload",model)
+        self.assertNotIn("startListening(",model)
+        manifest = (ROOT/"app/src/main/AndroidManifest.xml").read_text()
+        self.assertNotIn("READ_MEDIA_IMAGES",manifest)
 
     def test_build_workflow(self):
         workflow = (ROOT/".github/workflows/build.yml").read_text()

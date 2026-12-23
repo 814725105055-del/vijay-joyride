@@ -2,9 +2,7 @@ package com.vijay.joyride;
 
 import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
-import android.hardware.HardwareBuffer;
 import android.os.*;
 import android.view.*;
 import android.view.accessibility.*;
@@ -23,8 +21,6 @@ public final class JoyControls extends AccessibilityService {
     private long workWindow;
     private long moodStamp;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean capturing;
-    private long captureSequence;
     private boolean paused;
     private android.speech.tts.TextToSpeech statusTts;
     private boolean statusReady;
@@ -39,12 +35,14 @@ public final class JoyControls extends AccessibilityService {
         String pkg=rootPackage();
         return (kg==null||!kg.isDeviceLocked())&&!AppSafety.financial(pkg,packageLabel(pkg));
     }
+    boolean speechAllowed(){return voiceAllowed()&&!passwordVisible();}
     boolean voiceScreenAllowed(){return voiceAllowed()&&!blocked(rootPackage())&&!passwordVisible();}
-    boolean voiceBusy(){return paused||executing||capturing||checkingLaunch||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
+    boolean voiceBusy(){return paused||executing||checkingLaunch||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
     void voiceStatus(boolean ok,String message){
         voiceQuietUntil=SystemClock.elapsedRealtime()+350;
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
-        if(BuddyListenService.instance!=null)BuddyListenService.instance.status(message);else toast(message);
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.status("Task "+(ok?"completed or submitted":"needs attention")+". Open Buddy for help.");
+        if(voiceAllowed())toast(message);
         speakStatus("Mapla, "+message);
     }
     private void verifyLaunch(String pkg,String label,boolean login){
@@ -63,7 +61,7 @@ public final class JoyControls extends AccessibilityService {
         whatsapp.start(name,body);return true;
     }
     void voiceCommand(String raw){
-        if(!voiceAllowed()||paused||checkingLaunch||(whatsapp.active()||instagram.active()))return;
+        if(!voiceAllowed()||passwordVisible()||paused||checkingLaunch||(whatsapp.active()||instagram.active()))return;
         raw=GeneralVoice.clean(raw);
         if(AppSafety.sensitiveText(raw)||PaymentDraft.looksLikePayment(raw)){voiceStatus(false,"Banking and payments excluded.");return;}
         java.util.regex.Matcher dial=java.util.regex.Pattern.compile("^(?:call|dial|phone)\\s+(.{1,80})$",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
@@ -99,7 +97,7 @@ public final class JoyControls extends AccessibilityService {
         if(read!=null){
             if(BuddyNotifications.instance==null){voiceStatus(false,"Vijay, enable Notification access in Buddy Settings.");return;}
             String msg=BuddyNotifications.instance.answer(read);
-            if(msg==null)voiceStatus(false,"No matching active message notification. Open the chat manually.");else {react(BuddyFaceView.Mood.HAPPY,"Reading requested message",1500);toast(msg);speakStatus(msg);}return;
+            if(msg==null)voiceStatus(false,"No matching active message notification. Open the chat manually.");else {react(BuddyFaceView.Mood.HAPPY,"Reading requested message",1500);speakStatus(msg);}return;
         }
         java.util.regex.Matcher follow=java.util.regex.Pattern.compile("^(?:follow instagram|instagram follow)\\s+@?([a-zA-Z0-9._]{1,30})$",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
         if(follow.matches()){instagram.follow(follow.group(1));return;}
@@ -137,6 +135,7 @@ public final class JoyControls extends AccessibilityService {
         String kind=switch(cmd.kind){case UI_TYPE->"type";case UI_CLICK->"click";case UI_SCROLL_DOWN->"scroll_down";case UI_SCROLL_UP->"scroll_up";case UI_HOME->"home";case UI_BACK->"back";default->"";};
         if(!kind.isEmpty()){
             if(!voiceScreenAllowed()){voiceStatus(false,"Protected screen or unavailable controls. If password, OTP or fingerprint is requested, complete it manually and tell me to continue.");return;}
+            if(kind.equals("click")&&PrivacyPolicy.genericShareControl(cmd.value)){voiceStatus(false,"Use an explicit recipient and message command; generic sending is blocked.");return;}
             if(kind.equals("home")||kind.equals("back")){boolean ok=performGlobalAction(kind.equals("home")?GLOBAL_ACTION_HOME:GLOBAL_ACTION_BACK);voiceStatus(ok,ok?"Done.":"Navigation unavailable.");return;}
             Session.Action action=new Session.Action(kind,kind.equals("click")?cmd.value:"",kind.equals("type")?cmd.value:"",rootPackage());
             AccessibilityNodeInfo n=findTarget(action);
@@ -168,7 +167,7 @@ public final class JoyControls extends AccessibilityService {
         overlay.setFloating(true);
         overlay.setClickable(true);
         overlay.setOnClickListener(v -> {
-            if(executing || capturing)return;
+            if(executing)return;
             if (Session.pending != null) executeApproved(); else {
                 String pkg=rootPackage();
                 if(pkg.equals(getPackageName())) { openBuddyVoice(); }
@@ -300,7 +299,7 @@ public final class JoyControls extends AccessibilityService {
         return out;
     }
     private boolean passwordVisible() {
-        for (AccessibilityNodeInfo n : nodes(getRootInActiveWindow())) if (n.isVisibleToUser() && (n.isPassword() || AppSafety.sensitiveText(n.getText()==null?"":n.getText().toString()) || AppSafety.sensitiveText(n.getContentDescription()==null?"":n.getContentDescription().toString()))) return true;
+        for (AccessibilityNodeInfo n : nodes(getRootInActiveWindow())) if (n.isVisibleToUser() && (n.isPassword() || PrivacyPolicy.credentials(n.getText()==null?"":n.getText().toString()) || PrivacyPolicy.credentials(n.getContentDescription()==null?"":n.getContentDescription().toString()) || AppSafety.sensitiveText(n.getText()==null?"":n.getText().toString()) || AppSafety.sensitiveText(n.getContentDescription()==null?"":n.getContentDescription().toString()))) return true;
         return false;
     }
     private void openBuddyVoice(){
@@ -311,56 +310,16 @@ public final class JoyControls extends AccessibilityService {
             .putExtra("voiceToken",Session.requestVoice()));}
         catch(RuntimeException ex){toast("Open Buddy to speak.");}
     }
+    /** Retain only the exact app identity for a short local action; never capture pixels. */
     private void capture() {
-        if (capturing) return;
-        String pkg = rootPackage();
-        if (blocked(pkg) || passwordVisible()) { react(BuddyFaceView.Mood.SAD,"Screen not available",2000); toast("Screen access unavailable. Voice only."); openBuddyVoice(); return; }
         Session.clearCapture(); Session.clearAction();
-        capturing = true;
-        final long attempt=++captureSequence;
-        handler.postDelayed(()->{if(capturing&&captureSequence==attempt)captureFailed("Screen capture timed out. Voice commands remain available.");},3500);
-        react(BuddyFaceView.Mood.WORK,"Capturing screen",0);
-        if (overlay != null) overlay.setVisibility(View.INVISIBLE);
-        handler.postDelayed(() -> {
-            if(!capturing||captureSequence!=attempt)return;
-            if (!pkg.equals(rootPackage()) || blocked(pkg) || passwordVisible()) { captureFailed("Screen changed."); return; }
-            try {
-                takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
-                    @Override public void onSuccess(ScreenshotResult result) {
-                        HardwareBuffer buffer = result.getHardwareBuffer();
-                        if(!capturing||captureSequence!=attempt){buffer.close();return;}
-                        Bitmap software = null;
-                        try {
-                            Bitmap hardware = Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
-                            if (hardware != null) {
-                                software = hardware.copy(Bitmap.Config.ARGB_8888,false);
-                                hardware.recycle();
-                            }
-                        } catch (RuntimeException ignored) {} finally { buffer.close(); }
-                        if (software == null || !pkg.equals(rootPackage()) || blocked(pkg) || passwordVisible() || instance != JoyControls.this || paused) {
-                            if(software!=null)software.recycle(); captureFailed("Capture unavailable or screen changed."); return;
-                        }
-                        int w=software.getWidth(), h=software.getHeight();
-                        float scale=Math.min(1f,1600f/Math.max(w,h));
-                        Session.screenshot = Bitmap.createScaledBitmap(software,Math.max(1,(int)(w*scale)),Math.max(1,(int)(h*scale)),true);
-                        if (Session.screenshot != software) software.recycle();
-                        Session.packageName = pkg; Session.capturedAt = SystemClock.elapsedRealtime();
-                        final long stamp=Session.capturedAt;
-                        handler.postDelayed(() -> { if (Session.capturedAt==stamp) Session.clearCapture(); },300000);
-                        restoreOverlay();
-                        try {
-                            startActivity(new Intent(JoyControls.this,MainActivity.class)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                                .putExtra("capture",true).putExtra("voiceToken",Session.requestVoice()));
-                        } catch (RuntimeException e) { toast("Open Vijay Joyride to review capture."); }
-                    }
-                    @Override public void onFailure(int code) { if(capturing&&captureSequence==attempt)captureFailed("Android prevented capture ("+code+")."); }
-                });
-            } catch (RuntimeException e) { captureFailed("Screen capture unavailable."); }
-        }, 250);
+        String pkg=rootPackage();
+        if(!voiceScreenAllowed()){toast("Protected screen. Local screen actions unavailable.");openBuddyVoice();return;}
+        Session.packageName=pkg;Session.capturedAt=SystemClock.elapsedRealtime();
+        long stamp=Session.capturedAt;
+        handler.postDelayed(()->{if(Session.capturedAt==stamp)Session.clearCapture();},60000);
+        openBuddyVoice();
     }
-    private void restoreOverlay() { capturing=false; if (overlay!=null && !paused) overlay.setVisibility(View.VISIBLE); updateOverlay(); }
-    private void captureFailed(String reason) { restoreOverlay(); Session.clearCapture();react(BuddyFaceView.Mood.SAD,reason,1500);toast(reason);if(instance==this&&!paused)openBuddyVoice(); }
     private AccessibilityNodeInfo findTarget(Session.Action a){
         AccessibilityNodeInfo root=getRootInActiveWindow();
         List<AccessibilityNodeInfo> all=nodes(root);
@@ -391,7 +350,7 @@ public final class JoyControls extends AccessibilityService {
         return matches.size()==1?matches.get(0):null;
     }
     private boolean stillAllowed(Session.Action a,long deadline){
-        return a!=null&&!AppSafety.financial("",a.target)&&!AppSafety.sensitiveText(a.target)&&!AppSafety.sensitiveText(a.value)&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
+        return a!=null&&!(a.kind.equals("click")&&PrivacyPolicy.genericShareControl(a.target))&&!AppSafety.financial("",a.target)&&!AppSafety.sensitiveText(a.target)&&!AppSafety.sensitiveText(a.value)&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
     }
     private void finishAction(boolean ok,String message){
         executing=false;
@@ -399,21 +358,21 @@ public final class JoyControls extends AccessibilityService {
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2200);
         toast(message);
     }
-    void stopStatusSpeech(){if(statusTts!=null)statusTts.stop();}
+    void stopStatusSpeech(){pendingSpeech=null;if(statusTts!=null)statusTts.stop();}
     private void speakStatus(String message){
         android.content.SharedPreferences prefs=getSharedPreferences("buddy_setup",MODE_PRIVATE);
-        if(!prefs.getBoolean("sound",true))return;
+        if(!prefs.getBoolean("sound",true)||!voiceAllowed())return;
         pendingSpeech=message;
         if(statusTts==null){
             statusTts=new android.speech.tts.TextToSpeech(this,result->{
                 statusReady=result==android.speech.tts.TextToSpeech.SUCCESS;
-                if(statusReady&&instance==this&&pendingSpeech!=null&&prefs.getBoolean("sound",true))speakStatus(pendingSpeech);
+                if(statusReady&&instance==this&&pendingSpeech!=null&&prefs.getBoolean("sound",true))speakStatus(pendingSpeech);else pendingSpeech=null;
             });
             return;
         }
         if(statusReady&&VoiceFeedback.prepare(this,statusTts,prefs.getInt("language",0),true)){
             pendingSpeech=null;statusTts.speak(message,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"buddy-action");
-        }
+        }else if(statusReady)pendingSpeech=null;
     }
     private void executeApproved() {
         if(executing)return;
@@ -461,10 +420,11 @@ public final class JoyControls extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         if(e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName()==null)return;
         String pkg=e.getPackageName().toString();
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
         if(SafetyGate.blockedApp(this,pkg,"") && AppSafety.financial(pkg,packageLabel(pkg))){
             whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();
             if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
-        }else if(overlay!=null&&!paused&&!capturing)overlay.setVisibility(View.VISIBLE);
+        }else if(overlay!=null&&!paused)overlay.setVisibility(View.VISIBLE);
     }
     private String packageLabel(String pkg){
         try{return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}

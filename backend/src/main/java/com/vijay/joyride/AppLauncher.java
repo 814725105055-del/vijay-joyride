@@ -30,8 +30,41 @@ final class AppLauncher {
             default:return s;
         }
     }
+    // Common app commands avoid scanning every installed launcher. Fallback still
+    // resolves user-installed/OEM apps, and the financial check runs before launch.
+    private static String knownPackage(String query){
+        return switch(normalized(alias(query))){
+            case "whatsapp" -> "com.whatsapp";
+            case "whatsappbusiness" -> "com.whatsapp.w4b";
+            case "instagram" -> "com.instagram.android";
+            case "facebook" -> "com.facebook.katana";
+            case "gmail" -> "com.google.android.gm";
+            case "youtube" -> "com.google.android.youtube";
+            case "google" -> "com.google.android.googlequicksearchbox";
+            case "gemini" -> "com.google.android.apps.bard";
+            case "chatgpt" -> "com.openai.chatgpt";
+            case "chrome" -> "com.android.chrome";
+            case "settings" -> "com.android.settings";
+            case "photos" -> "com.google.android.apps.photos";
+            default -> null;
+        };
+    }
+    private static Entry resolveKnown(Context context,String pkg){
+        if(pkg==null||SafetyGate.blockedApp(context,pkg,""))return null;
+        PackageManager pm=context.getPackageManager();
+        try{
+            Intent launch=pm.getLaunchIntentForPackage(pkg);
+            if(launch==null||launch.getComponent()==null||!pkg.equals(launch.getComponent().getPackageName()))return null;
+            android.content.pm.ActivityInfo activity=pm.getActivityInfo(launch.getComponent(),0);
+            if(!activity.exported||!activity.enabled)return null;
+            String label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0)).toString();
+            return new Entry(label,pkg,activity.name);
+        }catch(PackageManager.NameNotFoundException|RuntimeException e){return null;}
+    }
     static List<Entry> find(Context context,String query){
         if(AppSafety.financial("",query))return Collections.emptyList();
+        Entry fast=resolveKnown(context,knownPackage(query));
+        if(fast!=null)return Collections.singletonList(fast);
         PackageManager pm=context.getPackageManager();
         Intent launcher=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> activities=pm.queryIntentActivities(launcher,0);
@@ -63,3 +96,4 @@ final class AppLauncher {
         try {context.startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}
     }
 }
+
