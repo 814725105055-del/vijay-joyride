@@ -1,0 +1,111 @@
+{
+  "train_examples": 1375,
+  "held_out_examples": 385,
+  "labels": [
+    "check_notification",
+    "login_handoff",
+    "navigation",
+    "open_app",
+    "read_chat",
+    "schedule",
+    "search",
+    "send_message",
+    "share_link",
+    "type",
+    "unknown"
+  ],
+  "synthetic_accuracy": 0.509090909090909,
+  "train_ms": 367.16,
+  "host_prediction_ms_per_sample_precomputed_vectors": 0.00133,
+  "high_confidence_threshold": 0.85,
+  "high_confidence_count": 92,
+  "quantized_coefficient_bytes": 45056,
+  "classification_report": {
+    "check_notification": {
+      "precision": 1.0,
+      "recall": 0.37142857142857144,
+      "f1-score": 0.5416666666666666,
+      "support": 35.0
+    },
+    "login_handoff": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 35.0
+    },
+    "navigation": {
+      "precision": 0.625,
+      "recall": 1.0,
+      "f1-score": 0.7692307692307693,
+      "support": 35.0
+    },
+    "open_app": {
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1-score": 0.0,
+      "support": 35.0
+    },
+    "read_chat": {
+      "precision": 0.3058823529411765,
+      "recall": 0.7428571428571429,
+      "f1-score": 0.43333333333333335,
+      "support": 35.0
+    },
+    "schedule": {
+      "precision": 0.9459459459459459,
+      "recall": 1.0,
+      "f1-score": 0.9722222222222222,
+      "support": 35.0
+    },
+    "search": {
+      "precision": 0.7419354838709677,
+      "recall": 0.6571428571428571,
+      "f1-score": 0.696969696969697,
+      "support": 35.0
+    },
+    "send_message": {
+      "precision": 0.5142857142857142,
+      "recall": 0.5142857142857142,
+      "f1-score": 0.5142857142857142,
+      "support": 35.0
+    },
+    "share_link": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1-score": 1.0,
+      "support": 35.0
+    },
+    "type": {
+      "precision": 0.2222222222222222,
+      "recall": 0.17142857142857143,
+      "f1-score": 0.1935483870967742,
+      "support": 35.0
+    },
+    "unknown": {
+      "precision": 0.15151515151515152,
+      "recall": 0.14285714285714285,
+      "f1-score": 0.14705882352941177,
+      "support": 35.0
+    },
+    "accuracy": 0.509090909090909,
+    "macro avg": {
+      "precision": 0.5006169882528343,
+      "recall": 0.5090909090909091,
+      "f1-score": 0.4789377830304172,
+      "support": 385.0
+    },
+    "weighted avg": {
+      "precision": 0.5006169882528344,
+      "recall": 0.509090909090909,
+      "f1-score": 0.4789377830304172,
+      "support": 385.0
+    }
+  },
+  "note": "Synthetic distinct templates and slot values; not real speech or mobile speed. Quantized coefficients evaluated in Python only. No APK integration; classifier not authorized to execute actions.",
+  "final_train_examples": 1760,
+  "final_independent_examples": 385,
+  "final_test_accuracy": 0.922077922077922,
+  "final_quantized_accuracy": 0.922077922077922,
+  "final_high_confidence_count": 105,
+  "final_high_confidence_accuracy": 1.0
+}
