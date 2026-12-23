@@ -1,4 +1,4 @@
-# Vijay Joyride — Buddy B15
+# Vijay Joyride — Buddy B16
 
 Full Android Java source is in [frontend](frontend) and [backend](backend). Automated tests are in [tests](tests), build workflow in [.github/workflows/build.yml](.github/workflows/build.yml). See [CHANGELOG.md](CHANGELOG.md) for version history.
 
@@ -88,3 +88,14 @@ transcript and timeout; one microphone request at a time; voice fallback when
 screen capture fails; direct photo shortcut. Named messages show intended
 recipient and draft; user chooses the matching chat and confirms Send.
 No new storage or contacts permissions. Protected-screen safeguards retained.
+
+
+## B16 candidate — hands-free, local-first
+From the visible Buddy activity, enable Accessibility, microphone and notifications, then Start Buddy. The foreground service uses Android on-device speech recognition in repeated sessions with short restart gaps. Android's recognizer is not a dedicated continuous wake-word engine; device speech packs, mic contention and OEM process management affect reliability, power and latency. No cloud background audio, no boot auto-start, no recording storage. Keep notification visible and stop from the notification or app. Wake word + command or wake word and a seven-second follow-up. No action on lock screen or detected financial apps. Existing screenshot approval remains for manually requested AI screen actions.
+
+- Say Hey Buddy open WhatsApp; Hey Buddy type hello; Hey Buddy click Search; Hey Buddy scroll down.
+- Grant Contacts in Buddy Settings for WhatsApp named messages. Say Hey Buddy message Hari saying Hi. Exact saved display name plus one distinct valid international phone number required; Tamil name must match the saved name. WhatsApp deep link opens the chat and prefilled body; send only after verified header and exact body, no automatic retry; return home after composer clears. This is submission, not delivery proof.
+- Experimental Instagram: Hey Buddy instagram message @username saying Hi. Strict visible username and known layout IDs; fails closed on unknown layout, a nonempty existing draft or ambiguity. Not verified on real Instagram.
+- Optional notification access: Hey Buddy read message from Hari on Instagram / WhatsApp. Reads only the latest matching active notification (not deleted notifications, chat history, or private archives). Notification access is wide at OS level; the code filters to these apps and exact requested sender and does not store content. Disable permission any time.
+- No paid subscription required for supported local routes; existing optional provider API UI remains for chat. Background unknown commands do not invoke external AI. Financial automation/payment handoff disabled.
+- APK and emulator checks via GitHub Actions; speech recognition reliability, actual app UI, end-to-end latency/battery and HONOR X9C validation remain pending until tested. 
