@@ -12,6 +12,7 @@
             <data android:scheme="mailto"/>
         </intent>
         <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="text/plain"/></intent>
+        <intent><action android:name="android.intent.action.SEND"/><data android:mimeType="image/*"/></intent>
         <intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>
         <package android:name="com.google.android.youtube"/>
         <package android:name="com.google.android.googlequicksearchbox"/>

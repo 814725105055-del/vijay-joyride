@@ -1,4 +1,4 @@
-name: Build Buddy B13 APK
+name: Build Buddy B14 APK
 on:
   workflow_dispatch:
   schedule:
@@ -28,35 +28,36 @@ jobs:
       - name: Test local Buddy commands
         run: |
           mkdir -p /tmp/buddy-tests
-          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java
+          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java backend/src/main/java/com/vijay/joyride/BuddyLanguage.java tests/BuddyLanguageTest.java
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyCommandTest
           java -cp /tmp/buddy-tests com.vijay.joyride.AppSafetyTest
           java -cp /tmp/buddy-tests com.vijay.joyride.LocalLessonTest
           java -cp /tmp/buddy-tests com.vijay.joyride.PaymentDraftTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.BuddyLanguageTest
       - name: Archive separate source sets
         run: |
-          zip -qr Buddy-B13-frontend.zip frontend
-          zip -qr Buddy-B13-backend.zip backend
-          git archive --format=zip HEAD > Buddy-B13-full-source.zip
+          zip -qr Buddy-B14-frontend.zip frontend
+          zip -qr Buddy-B14-backend.zip backend
+          git archive --format=zip HEAD > Buddy-B14-full-source.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B13-source
+          name: Buddy-B14-source
           path: |
-            Buddy-B13-frontend.zip
-            Buddy-B13-backend.zip
-            Buddy-B13-full-source.zip
+            Buddy-B14-frontend.zip
+            Buddy-B14-backend.zip
+            Buddy-B14-full-source.zip
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B13-debug.apk
-          sha256sum Buddy-B13-debug.apk > Buddy-B13-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B14-debug.apk
+          sha256sum Buddy-B14-debug.apk > Buddy-B14-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B13-APK
+          name: Buddy-B14-APK
           path: |
-            Buddy-B13-debug.apk
-            Buddy-B13-debug.apk.sha256
+            Buddy-B14-debug.apk
+            Buddy-B14-debug.apk.sha256
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -70,11 +71,11 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 tests/emulator_b13.py
+          script: python3 tests/emulator_b14.py
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B13-emulator
-          path: Buddy-B13-emulator.png
+          name: Buddy-B14-emulator
+          path: Buddy-B14-emulator.png
           if-no-files-found: ignore

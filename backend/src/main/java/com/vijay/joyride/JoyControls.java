@@ -25,6 +25,8 @@ public final class JoyControls extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean capturing;
     private boolean paused;
+    private android.speech.tts.TextToSpeech statusTts;
+    private boolean statusReady;
 
     @Override public void onServiceConnected() {
         instance = this;
@@ -265,8 +267,23 @@ public final class JoyControls extends AccessibilityService {
     }
     private void finishAction(boolean ok,String message){
         executing=false;
+        speakStatus(BuddyLanguage.completed(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0),ok));
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2200);
         toast(message);
+    }
+    void stopStatusSpeech(){if(statusTts!=null)statusTts.stop();}
+    private void speakStatus(String message){
+        android.content.SharedPreferences prefs=getSharedPreferences("buddy_setup",MODE_PRIVATE);
+        if(!prefs.getBoolean("sound",true))return;
+        if(statusTts==null){
+            statusTts=new android.speech.tts.TextToSpeech(this,result->{
+                statusReady=result==android.speech.tts.TextToSpeech.SUCCESS;
+                if(statusReady&&instance==this&&prefs.getBoolean("sound",true))speakStatus(message);
+            });
+            return;
+        }
+        if(statusReady&&VoiceFeedback.prepare(this,statusTts,prefs.getInt("language",0),prefs.getBoolean("offline",false)))
+            statusTts.speak(message,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"buddy-action");
     }
     private void executeApproved() {
         if(executing)return;
@@ -326,6 +343,7 @@ public final class JoyControls extends AccessibilityService {
     @Override public void onInterrupt() { cancelTravel(); Session.clearAction(); Session.clearCapture(); updateOverlay(); }
     @Override public void onDestroy() {
         handler.removeCallbacksAndMessages(null); cancelTravel(); removeOverlay(); Session.clearCapture(); Session.clearAction();
+        if(statusTts!=null){statusTts.stop();statusTts.shutdown();statusTts=null;}
         if (instance==this) instance=null;
         super.onDestroy();
     }

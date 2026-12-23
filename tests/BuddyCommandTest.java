@@ -39,6 +39,13 @@ public final class BuddyCommandTest {
         expect("Buddy go back",BuddyCommand.Kind.UI_BACK,"");
         expect("Buddy go home",BuddyCommand.Kind.UI_HOME,"");
         expect("Don't type: secret",BuddyCommand.Kind.CHAT,"Don't type: secret");
-        System.out.println("32 local command tests passed.");
+        expect("Buddy share photo",BuddyCommand.Kind.SHARE_PHOTO,"");
+        expect("படி படம் அனுப்பு",BuddyCommand.Kind.SHARE_PHOTO,"");
+        expect("Buddy ఫోటో పంపు",BuddyCommand.Kind.SHARE_PHOTO,"");
+        expect("Buddy call +919999999999",BuddyCommand.Kind.DIAL,"+919999999999");
+        expect("Buddy Google తెరువు",BuddyCommand.Kind.OPEN_APP,"Google");
+        expect("Buddy నమస్కారం",BuddyCommand.Kind.GREET,"");
+        expect("Don't call +919999999999",BuddyCommand.Kind.CHAT,"Don't call +919999999999");
+        System.out.println("39 local command tests passed.");
     }
 }

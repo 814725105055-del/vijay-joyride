@@ -1,4 +1,4 @@
-# Vijay Joyride — Buddy B13
+# Vijay Joyride — Buddy B14
 
 Full Android Java source is in [frontend](frontend) and [backend](backend). Automated tests are in [tests](tests), build workflow in [.github/workflows/build.yml](.github/workflows/build.yml). See [CHANGELOG.md](CHANGELOG.md) for version history.
 
@@ -78,3 +78,7 @@ Use the explicit command Buddy pay 500 to Sudarshan, or open Prepare payment dra
 ## B13 — quick start
 
 Start → microphone (optional) → accessibility (optional) → Buddy. Gift animation is short. The main screen shows Start Buddy, voice, text command and Settings. Advanced controls and API keys are collapsed. Cursor size is adjustable from 44–100 dp. Local commands and lessons never require a paid model; consumer ChatGPT/Gemini can be opened normally, while integrated AI replies require provider-supported API access. No account sign-in or API key required for startup.
+
+## B14 — language, speaker, image sharing
+
+Settings offers Tamil, English, Telugu and Tanglish. Language preference controls recognition and supported local/AI reply styles; Tanglish uses Tamil recognition and English-India speech for approximate pronunciation. Installed speech engine voices and language packs determine actual audio. Android media routing controls Bluetooth/headphone/speaker output. Turn Speaker off for text-only; no microphone changes. Use Buddy share photo to select one image via Android photo picker and choose a non-financial destination; no storage permission, no automatic sending. Call requests with explicit phone numbers open a review dialog and dialer only; user presses Call.

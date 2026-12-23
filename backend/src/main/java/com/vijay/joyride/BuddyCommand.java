@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /** Local intent routing: known commands do not require an external AI or account. */
 final class BuddyCommand {
-    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, GOOGLE_SEARCH, UI_TYPE, UI_CLICK, UI_SCROLL_DOWN, UI_SCROLL_UP, UI_HOME, UI_BACK, CHAT }
+    enum Kind { GREET, TIME, DATE, OPEN_WHATSAPP, DRAFT_WHATSAPP, OPEN_APP, LIST_APPS, EMAIL_DRAFT, SHARE_DRAFT, YOUTUBE_SEARCH, GOOGLE_SEARCH, UI_TYPE, UI_CLICK, UI_SCROLL_DOWN, UI_SCROLL_UP, UI_HOME, UI_BACK, SHARE_PHOTO, DIAL, CHAT }
     final Kind kind;
     final String value;
     BuddyCommand(Kind kind,String value){this.kind=kind;this.value=value;}
@@ -18,8 +18,13 @@ final class BuddyCommand {
         boolean named=wake.find();
         String text=named?raw.substring(wake.end()).trim():raw;
         String lower=text.toLowerCase(Locale.ROOT).replaceAll("[?!.]+$","").trim();
-        if((named&&lower.isEmpty())||lower.equals("hello")||lower.equals("hi")||lower.equals("வணக்கம்"))
+        if((named&&lower.isEmpty())||lower.equals("hello")||lower.equals("hi")||lower.equals("வணக்கம்")||lower.equals("నమస్కారం")||lower.equals("vanakkam"))
             return new BuddyCommand(Kind.GREET,"");
+        if(lower.equals("share photo")||lower.equals("send photo")||lower.equals("படம் அனுப்பு")||lower.equals("ఫోటో పంపు")||lower.equals("photo anuppu"))return new BuddyCommand(Kind.SHARE_PHOTO,"");
+        Matcher dial=Pattern.compile("^(?:call|dial|கால்|ఫోన్)\\s+(\\+?[0-9]{7,15})$").matcher(lower);
+        if(dial.matches())return new BuddyCommand(Kind.DIAL,dial.group(1));
+        Matcher teluguOpen=Pattern.compile("^(.{1,80}?)\\s+(?:తెరువు|ఓపెన్ చేయి)$").matcher(text);
+        if(teluguOpen.matches())return new BuddyCommand(Kind.OPEN_APP,teluguOpen.group(1));
         if(lower.equals("time")||lower.equals("what time is it")||lower.equals("நேரம் என்ன")||lower.equals("மணி என்ன")||lower.equals("நேரம் சொல்லு"))
             return new BuddyCommand(Kind.TIME,"");
         if(lower.equals("date")||lower.equals("what is today's date")||lower.equals("தேதி என்ன")||lower.equals("இன்று என்ன தேதி"))

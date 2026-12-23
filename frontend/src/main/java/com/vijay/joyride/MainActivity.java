@@ -24,9 +24,9 @@ public final class MainActivity extends Activity {
     private Button send, approve, discard, speak;
     private Switch useScreen, autoSpeak, offlineOnly;
     private LinearLayout settingsPanel,snapshotPanel;
-    private Button settingsButton;
+    private Button settingsButton, speakerButton;
     private android.speech.SpeechRecognizer offlineRecognizer;
-    private static final int AUDIO_PERMISSION=43;
+    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44;
     private android.content.SharedPreferences lessons;
     private final ArrayDeque<String> recent = new ArrayDeque<>();
     private Session.Action proposal;
@@ -76,10 +76,14 @@ public final class MainActivity extends Activity {
         proposalLabel=label(main,"",16,INK);proposalLabel.setTextIsSelectable(true);
         approve=button(main,"Approve one action and return to app",this::approveAction);
         discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction();clearProposal();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();toast("Action cancelled.");});
-        settingsButton=button(main,"Settings",()->{
+        LinearLayout quick=new LinearLayout(this);quick.setOrientation(LinearLayout.HORIZONTAL);main.addView(quick);
+        speakerButton=button(quick,getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true)?"Speaker on":"Speaker off",()->autoSpeak.setChecked(!autoSpeak.isChecked()));
+        speakerButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
+        settingsButton=button(quick,"Settings",()->{
             boolean show=settingsPanel.getVisibility()!=View.VISIBLE;
             settingsPanel.setVisibility(show?View.VISIBLE:View.GONE);settingsButton.setText(show?"Close settings":"Settings");
         });
+        settingsButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         snapshotPanel=new LinearLayout(this);snapshotPanel.setOrientation(LinearLayout.VERTICAL);main.addView(snapshotPanel);
         captureLabel=label(snapshotPanel,"No snapshot",14,MUTED);
         preview=new ImageView(this);preview.setAdjustViewBounds(true);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -90,13 +94,18 @@ public final class MainActivity extends Activity {
 
         settingsPanel=new LinearLayout(this);settingsPanel.setOrientation(LinearLayout.VERTICAL);main.addView(settingsPanel);
         section(settingsPanel,"Voice & learning");
-        language=new Spinner(this);language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Tamil (India)","English (India)"}));settingsPanel.addView(language);
-        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(false);settingsPanel.addView(offlineOnly);
-        autoSpeak=new Switch(this);autoSpeak.setText("Speak replies aloud");autoSpeak.setChecked(true);settingsPanel.addView(autoSpeak);
+        language=new Spinner(this);language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,BuddyLanguage.LABELS));settingsPanel.addView(language);
+        language.setSelection(BuddyLanguage.safe(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0)));
+        language.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putInt("language",pos).apply();}
+            public void onNothingSelected(AdapterView<?> p){}
+        });
+        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",false));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
+        autoSpeak=new Switch(this);autoSpeak.setText("Speaker • spoken replies and action status");autoSpeak.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true));settingsPanel.addView(autoSpeak);autoSpeak.setOnCheckedChangeListener((b,c)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("sound",c).apply();speakerButton.setText(c?"Speaker on":"Speaker off");if(!c){if(tts!=null)tts.stop();if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();}});
         button(settingsPanel,"Teach Buddy a shortcut",this::teachHelp);
         button(settingsPanel,"Saved offline lessons",this::showLessons);
         speak=button(settingsPanel,"Read response aloud",()->{
-            if(ttsReady&&!lastReply.isEmpty()&&prepareVoice())tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
+            if(autoSpeak.isChecked()&&ttsReady&&!lastReply.isEmpty()&&prepareVoice())tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
             else toast("No compatible voice or response.");
         });speak.setEnabled(false);
         button(settingsPanel,"Clear conversation",()->{recent.clear();lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
@@ -129,6 +138,7 @@ public final class MainActivity extends Activity {
         button(settingsPanel,"Review battery settings",()->{try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(RuntimeException e){toast("Open Android battery settings manually.");}});
         if(android.os.Build.MANUFACTURER.toLowerCase(Locale.ROOT).contains("honor"))label(settingsPanel,"HONOR / MagicOS: search Settings for App launch and review Buddy's Run in background setting if needed.",13,MUTED);
         button(settingsPanel,"Browse installed apps",()->chooseApp(""));
+        button(settingsPanel,"Share a photo",this::pickPhoto);
         button(settingsPanel,"Prepare payment draft (manual approval)",()->openPaymentDraft(null));
         settingsPanel.setVisibility(View.GONE);
 
@@ -181,7 +191,8 @@ public final class MainActivity extends Activity {
             useScreen.setChecked(false);useScreen.setEnabled(false);
         }
     }
-    private String languageTag(){return language.getSelectedItemPosition()==0?"ta-IN":"en-IN";}
+    private int languageIndex(){return language==null?0:BuddyLanguage.safe(language.getSelectedItemPosition());}
+    private String languageTag(){return BuddyLanguage.recognize(languageIndex());}
     private void toast(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void listen(){
         if(offlineOnly.isChecked()){listenOffline();return;}
@@ -290,6 +301,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int result,Intent data){
         super.onActivityResult(r,result,data);
+        if(r==PHOTO_PICK&&result==RESULT_OK&&data!=null&&data.getData()!=null){sharePickedPhoto(data.getData());return;}
         if(r==VOICE && result==RESULT_OK && data!=null){
             ArrayList<String> words=data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
             if(words!=null && !words.isEmpty()){ prompt.setText(words.get(0)); if(!busy) confirmSend(); }
@@ -299,19 +311,9 @@ public final class MainActivity extends Activity {
         KeyguardManager kg=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         return kg!=null && kg.isDeviceLocked();
     }
-    private boolean prepareVoice(){
-        Locale locale=Locale.forLanguageTag(languageTag());
-        if(offlineOnly!=null&&offlineOnly.isChecked()){
-            try{
-                java.util.Set<android.speech.tts.Voice> voices=tts.getVoices();
-                if(voices==null)return false;
-                for(android.speech.tts.Voice voice:voices)
-                    if(!voice.isNetworkConnectionRequired()&&voice.getLocale().getLanguage().equals(locale.getLanguage()))
-                        return tts.setVoice(voice)==TextToSpeech.SUCCESS;
-            }catch(RuntimeException e){return false;}
-            return false;
-        }
-        return tts.setLanguage(locale)>=TextToSpeech.LANG_AVAILABLE;
+    private boolean prepareVoice(){return VoiceFeedback.prepare(this,tts,languageIndex(),offlineOnly!=null&&offlineOnly.isChecked());}
+    private void speakStatus(String msg){
+        if(autoSpeak!=null&&autoSpeak.isChecked()&&ttsReady&&prepareVoice())tts.speak(msg,TextToSpeech.QUEUE_FLUSH,null,"buddy-status");
     }
     private void showReply(String reply) {
         mood(BuddyFaceView.Mood.HAPPY,"Buddy replied",1800);
@@ -324,7 +326,7 @@ public final class MainActivity extends Activity {
         BuddyCommand cmd=BuddyCommand.parse(original);
         boolean tamil=languageTag().equals("ta-IN");
         switch(cmd.kind){
-            case GREET: showReply(tamil?"சொல்லு விஜய், என்ன உதவி வேண்டும்?":"Yes Vijay, what can I do for you?"); return true;
+            case GREET: showReply(BuddyLanguage.greeting(languageIndex())); return true;
             case TIME: showReply((tamil?"இப்போது நேரம் ":"It is ")+java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new java.util.Date())); return true;
             case DATE: showReply(java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(new java.util.Date())); return true;
             case OPEN_WHATSAPP: case DRAFT_WHATSAPP:
@@ -346,6 +348,8 @@ public final class MainActivity extends Activity {
             case OPEN_APP: chooseApp(cmd.value); return true;
             case EMAIL_DRAFT: composeDraft(cmd.value,true); return true;
             case SHARE_DRAFT: composeDraft(cmd.value,false); return true;
+            case SHARE_PHOTO: pickPhoto(); return true;
+            case DIAL: openDialer(cmd.value); return true;
             default: return false;
         }
     }
@@ -393,8 +397,39 @@ public final class MainActivity extends Activity {
     }
     private void openApp(AppLauncher.Entry e){
         if(locked()){showReply("Unlock your phone first.");return;}
-        if(AppLauncher.open(this,e))showReply(languageTag().equals("ta-IN")?e.label+" திறக்கிறேன்.":"Opening "+e.label+".");
+        if(AppLauncher.open(this,e))showReply(BuddyLanguage.opening(languageIndex(),e.label));
         else {showReply("Unable to open "+e.label+".");mood(BuddyFaceView.Mood.SAD,"App failed to open",2500);}
+    }
+    private void pickPhoto(){
+        if(locked())return;
+        Intent picker=new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+        if(Build.VERSION.SDK_INT>=33)picker=new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+        try{startActivityForResult(picker,PHOTO_PICK);}
+        catch(ActivityNotFoundException e){
+            try{startActivityForResult(new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),PHOTO_PICK);}
+            catch(ActivityNotFoundException ex){showReply("No device photo picker is available.");}
+        }
+    }
+    private void sharePickedPhoto(android.net.Uri uri){
+        if(locked()||!"content".equals(uri.getScheme())){showReply("Photo could not be accessed.");return;}
+        String mime;try{mime=getContentResolver().getType(uri);}catch(SecurityException e){showReply("Photo access expired. Select it again.");return;}
+        if(mime!=null&&!mime.startsWith("image/")){showReply("Choose an image.");return;}
+        new AlertDialog.Builder(this).setTitle("Share selected photo?")
+            .setMessage("Only the image you picked will be shared with the app you choose. Review the recipient and press Send yourself.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Choose app",(d,w)->{
+                Intent share=new Intent(Intent.ACTION_SEND).setType(mime==null?"image/*":mime)
+                    .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                share.setClipData(ClipData.newRawUri("Selected photo",uri));
+                chooseSafeDestination(share,"Share photo with");
+            }).show();
+    }
+    private void openDialer(String number){
+        if(locked())return;
+        new AlertDialog.Builder(this).setTitle("Review call").setMessage("Open the dialer for "+number+"? You will press Call yourself.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Open dialer",(d,w)->{
+                try{startActivity(new Intent(Intent.ACTION_DIAL,android.net.Uri.fromParts("tel",number,null)));showReply(BuddyLanguage.dial(languageIndex()));}
+                catch(ActivityNotFoundException|SecurityException e){showReply("Dialer unavailable.");}
+            }).show();
     }
     private void composeDraft(String body,boolean email){
         if(locked()){showReply("Unlock your phone first.");return;}
@@ -434,7 +469,7 @@ public final class MainActivity extends Activity {
             Intent launch=message==null?getPackageManager().getLaunchIntentForPackage(pkg):
                 new Intent(Intent.ACTION_SEND).setType("text/plain").setPackage(pkg).putExtra(Intent.EXTRA_TEXT,message);
             if(launch!=null){
-                try{startActivity(launch);showReply(message==null?(languageTag().equals("ta-IN")?"WhatsApp திறக்கிறேன்.":"Opening WhatsApp."):"Choose the recipient and review the message before sending.");return;}
+                try{startActivity(launch);showReply(message==null?BuddyLanguage.opening(languageIndex(),"WhatsApp"):"Choose the recipient and review the message before sending.");return;}
                 catch(ActivityNotFoundException|SecurityException ignored){}
             }
         }
@@ -475,11 +510,12 @@ public final class MainActivity extends Activity {
         long now=SystemClock.elapsedRealtime();if(now-workWindow>60000){localWork=0;workWindow=now;}localWork++;
         mood(localWork>=4?BuddyFaceView.Mood.TIRED:BuddyFaceView.Mood.WORK,"Buddy processing",0);
         busy=true;send.setEnabled(false);clearProposal();Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();
-        output.setText("Waiting for AI…");speak.setEnabled(false);
+        output.setText("Waiting for AI…");speak.setEnabled(false);speakStatus(BuddyLanguage.working(languageIndex()));
         String contextPrompt=bitmap==null && !recent.isEmpty()? "Previous conversation (context only):\n"+String.join("\n",recent)+"\nNew user request: "+p:p;
+        final String replyLanguage=BuddyLanguage.ai(languageIndex());
         network.submit(()->{
             try{
-                JSONObject result=AiClient.ask(gem,k,m,contextPrompt,bitmap);
+                JSONObject result=AiClient.ask(gem,k,m,contextPrompt,bitmap,replyLanguage);
                 String reply=result.optString("reply","No answer provided.");
                 Session.Action action=Session.Action.parse(result.optJSONObject("action"),pkg);
                 runOnUiThread(()->{
