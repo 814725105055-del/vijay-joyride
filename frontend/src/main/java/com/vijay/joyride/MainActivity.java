@@ -25,6 +25,7 @@ public final class MainActivity extends Activity {
     private LinearLayout settingsPanel,snapshotPanel;
     private Button settingsButton, speakerButton;
     private android.speech.SpeechRecognizer offlineRecognizer;
+    private SpeechModelRecovery speechModelRecovery;
     private boolean voiceActive, externalVoice;
     private long voiceSequence;
     private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44;
@@ -96,6 +97,10 @@ public final class MainActivity extends Activity {
         });
         offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",true));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
         autoSpeak=new Switch(this);autoSpeak.setText("Speaker • spoken replies and action status");autoSpeak.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true));settingsPanel.addView(autoSpeak);autoSpeak.setOnCheckedChangeListener((b,c)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("sound",c).apply();speakerButton.setText(c?"Speaker on":"Speaker off");if(!c){if(tts!=null)tts.stop();if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();}});
+        speechModelRecovery=new SpeechModelRecovery(this,msg->{output.setText(msg);toast(msg);});
+        button(settingsPanel,"Check / install offline speech language",()->{
+            stopOffline();stopService(new Intent(this,BuddyListenService.class));speechModelRecovery.check(languageTag());
+        });
         button(settingsPanel,"Teach Buddy a shortcut",this::teachHelp);
         button(settingsPanel,"Saved offline lessons",this::showLessons);
         speak=button(settingsPanel,"Read response aloud",()->{
@@ -602,6 +607,7 @@ public final class MainActivity extends Activity {
         if(discard!=null)discard.setVisibility(View.GONE);
     }
     @Override protected void onDestroy(){
+        if(speechModelRecovery!=null)speechModelRecovery.close();
         stopOffline();handler.removeCallbacksAndMessages(null);network.shutdownNow();
         if(tts!=null){tts.stop();tts.shutdown();}
         super.onDestroy();

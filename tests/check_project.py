@@ -54,6 +54,10 @@ class ProjectChecks(unittest.TestCase):
         self.assertNotIn("Previous conversation",main)
         self.assertIn("FLAG_SECURE",main)
         self.assertIn("PrivacyPolicy.photoDestination",main)
+        model=(ROOT/"frontend/src/main/java/com/vijay/joyride/SpeechModelRecovery.java").read_text()
+        self.assertIn("checkRecognitionSupport",model)
+        self.assertIn("triggerModelDownload",model)
+        self.assertNotIn("startListening(",model)
         manifest = (ROOT/"app/src/main/AndroidManifest.xml").read_text()
         self.assertNotIn("READ_MEDIA_IMAGES",manifest)
 

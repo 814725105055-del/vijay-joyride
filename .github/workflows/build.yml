@@ -28,7 +28,7 @@ jobs:
       - name: Test local Buddy commands
         run: |
           mkdir -p /tmp/buddy-tests
-          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java backend/src/main/java/com/vijay/joyride/SpokenCommands.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java backend/src/main/java/com/vijay/joyride/BuddyLanguage.java tests/BuddyLanguageTest.java backend/src/main/java/com/vijay/joyride/WakeCommand.java backend/src/main/java/com/vijay/joyride/VoiceMessage.java tests/WakeCommandTest.java backend/src/main/java/com/vijay/joyride/Tanglish.java backend/src/main/java/com/vijay/joyride/RequestedRead.java backend/src/main/java/com/vijay/joyride/ScheduledCommand.java tests/BuddyB17Test.java backend/src/main/java/com/vijay/joyride/GeneralVoice.java tests/BuddyB18Test.java backend/src/main/java/com/vijay/joyride/SpeechFallback.java tests/SpeechFallbackTest.java backend/src/main/java/com/vijay/joyride/PrivacyPolicy.java tests/PrivacyPolicyTest.java
+          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java backend/src/main/java/com/vijay/joyride/SpokenCommands.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java backend/src/main/java/com/vijay/joyride/BuddyLanguage.java tests/BuddyLanguageTest.java backend/src/main/java/com/vijay/joyride/WakeCommand.java backend/src/main/java/com/vijay/joyride/VoiceMessage.java tests/WakeCommandTest.java backend/src/main/java/com/vijay/joyride/Tanglish.java backend/src/main/java/com/vijay/joyride/RequestedRead.java backend/src/main/java/com/vijay/joyride/ScheduledCommand.java tests/BuddyB17Test.java backend/src/main/java/com/vijay/joyride/GeneralVoice.java tests/BuddyB18Test.java backend/src/main/java/com/vijay/joyride/SpeechFallback.java tests/SpeechFallbackTest.java backend/src/main/java/com/vijay/joyride/PrivacyPolicy.java tests/PrivacyPolicyTest.java backend/src/main/java/com/vijay/joyride/RecipientGuard.java tests/RecipientGuardTest.java
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyCommandTest
           java -cp /tmp/buddy-tests com.vijay.joyride.AppSafetyTest
           java -cp /tmp/buddy-tests com.vijay.joyride.LocalLessonTest
@@ -41,6 +41,7 @@ jobs:
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyB18Test
           java -cp /tmp/buddy-tests com.vijay.joyride.SpeechFallbackTest
           java -cp /tmp/buddy-tests com.vijay.joyride.PrivacyPolicyTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.RecipientGuardTest
       - name: Archive separate source sets
         run: |
           zip -qr Buddy-B20-frontend.zip frontend
