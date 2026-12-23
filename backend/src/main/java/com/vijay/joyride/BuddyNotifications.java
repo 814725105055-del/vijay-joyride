@@ -21,15 +21,15 @@ public final class BuddyNotifications extends NotificationListenerService {
                 if(read.count){if(wa)waCount++;else igCount++;continue;}
                 Bundle e=n.extras;
                 CharSequence title=e.getCharSequence(Notification.EXTRA_TITLE);
-                Notification.MessagingStyle style=Notification.MessagingStyle.extractMessagingStyleFromNotification(n);
-                CharSequence conversation=style==null?null:style.getConversationTitle();
+                List<Notification.MessagingStyle.Message> messages=Notification.MessagingStyle.Message.getMessagesFromBundleArray(e.getParcelableArray(Notification.EXTRA_MESSAGES));
+                CharSequence conversation=e.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
                 String match=RequestedRead.normalize(read.name);
                 String group=RequestedRead.normalize(conversation==null?"":conversation.toString());
                 String heading=RequestedRead.normalize(title==null?"":title.toString());
                 if(!match.equals(group)&&!match.equals(heading))continue;
                 matchingSources.add(p+"|"+(group.isEmpty()?heading:group));
-                if(style!=null){
-                    for(Notification.MessagingStyle.Message message:style.getMessages()){
+                if(!messages.isEmpty()){
+                    for(Notification.MessagingStyle.Message message:messages){
                         CharSequence body=message.getText();
                         android.app.Person person=message.getSenderPerson();
                         CharSequence sender=person==null?null:person.getName();
