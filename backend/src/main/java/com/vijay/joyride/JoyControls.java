@@ -65,6 +65,17 @@ public final class JoyControls extends AccessibilityService {
     void voiceCommand(String raw){
         if(!voiceAllowed()||paused||checkingLaunch||(whatsapp.active()||instagram.active()))return;
         raw=GeneralVoice.clean(raw);
+        if(AppSafety.sensitiveText(raw)||PaymentDraft.looksLikePayment(raw)){voiceStatus(false,"Banking and payments excluded.");return;}
+        java.util.regex.Matcher dial=java.util.regex.Pattern.compile("^(?:call|dial|phone)\\s+(.{1,80})$",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
+        if(dial.matches()){
+            String target=dial.group(1).trim();
+            if(AppSafety.financial("",target)){voiceStatus(false,"Banking excluded.");return;}
+            if(target.matches("\\+?[0-9]{7,15}")){
+                try{startActivity(new Intent(Intent.ACTION_DIAL,android.net.Uri.fromParts("tel",target,null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));voiceStatus(true,"Dialer requested. Check number and press Call.");}
+                catch(RuntimeException e){voiceStatus(false,"Dialer unavailable.");}
+            }else ContactDial.open(this,target);
+            return;
+        }
         if(AppSafety.sensitiveText(raw)||PaymentDraft.looksLikePayment(raw)){voiceStatus(false,"Banking and payments are excluded.");return;}
         if(raw.equalsIgnoreCase("cancel scheduled message")){ScheduledMessageReceiver.cancel(this);voiceStatus(true,"Scheduled message cancelled.");return;}
         if(raw.toLowerCase(java.util.Locale.ROOT).startsWith("schedule ")){
