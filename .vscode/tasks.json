@@ -1,0 +1,47 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Buddy: Check development environment",
+      "type": "process",
+      "command": "python3",
+      "windows": {"command": "python"},
+      "args": ["tools/check_dev.py"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Buddy: Run source checks",
+      "type": "process",
+      "command": "python3",
+      "windows": {"command": "python"},
+      "args": ["tests/check_project.py"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Buddy: Build debug APK and lint",
+      "type": "shell",
+      "command": "gradle",
+      "args": ["--no-daemon", ":app:assembleDebug", ":app:lintDebug"],
+      "options": {"cwd": "${workspaceFolder}"},
+      "dependsOn": ["Buddy: Check development environment", "Buddy: Run source checks"],
+      "dependsOrder": "sequence",
+      "group": {"kind": "build", "isDefault": true},
+      "problemMatcher": []
+    },
+    {
+      "label": "Buddy: Check connected Android devices",
+      "type": "shell",
+      "command": "adb",
+      "args": ["devices", "-l"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Buddy: Install debug APK (authorized device)",
+      "type": "shell",
+      "command": "adb",
+      "args": ["install", "-r", "app/build/outputs/apk/debug/app-debug.apk"],
+      "dependsOn": "Buddy: Build debug APK and lint",
+      "problemMatcher": []
+    }
+  ]
+}

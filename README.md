@@ -66,3 +66,7 @@ Use Teach Buddy a shortcut to enter your phrase and either a known command or a 
 ## B11 — first-run gift and permission setup
 
 The gift opens, Buddy spins twice, then a setup page shows microphone, accessibility and optional battery settings separately. No automatic permission grants. Skip any step, start Buddy, and replay setup any time. Code is physically split into frontend and backend source sets compiled into one APK. Backend means local device logic and approved API clients, not a separately deployed server.
+
+## VS Code development
+
+See [VS-CODE.md](VS-CODE.md). The project includes VS Code tasks for prerequisite checks, source tests, APK build/lint, and authorized ADB installation.
