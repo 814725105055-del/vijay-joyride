@@ -19,6 +19,25 @@ final class InstagramFlow {
         catch(RuntimeException e){finish(false,"Instagram unavailable.");return;}
         poll(ticket,user,message,0,SystemClock.elapsedRealtime()+15000);
     }
+    void openProfile(String user){
+        if(active||!user.matches("[A-Za-z0-9._]{1,30}"))return;
+        active=true;long ticket=++sequence;
+        try{c.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.instagram.com/"+user+"/")).setPackage(PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
+        catch(RuntimeException e){finish(false,"Instagram unavailable.");return;}
+        profilePoll(ticket,user,SystemClock.elapsedRealtime()+9000);
+    }
+    private void profilePoll(long ticket,String user,long end){
+        if(!active||ticket!=sequence)return;
+        if(!c.voiceAllowed()||SystemClock.elapsedRealtime()>end){finish(false,"Exact Instagram profile not verified. Check the username or sign-in.");return;}
+        AccessibilityNodeInfo root=c.getRootInActiveWindow();
+        if(root!=null&&PKG.contentEquals(root.getPackageName())&&c.voiceScreenAllowed()){
+            for(AccessibilityNodeInfo n:c.nodes(root)){
+                String id=n.getViewIdResourceName(),t=n.getText()==null?"":n.getText().toString();
+                if(n.isVisibleToUser()&&((ID+"action_bar_title").equals(id)||(ID+"row_profile_header_username").equals(id))&&(t.equalsIgnoreCase(user)||t.equalsIgnoreCase("@"+user))){finish(true,"Verified Instagram profile "+user);return;}
+            }
+        }
+        h.postDelayed(()->profilePoll(ticket,user,end),180);
+    }
     void follow(String user){
         if(active||!user.matches("[A-Za-z0-9._]{1,30}"))return;
         active=true;long ticket=++sequence;

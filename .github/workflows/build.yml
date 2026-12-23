@@ -1,10 +1,10 @@
-name: Build Buddy B17 APK
+name: Build Buddy B18 APK
 on:
   workflow_dispatch:
   schedule:
     - cron: '30 3 * * *'
   push:
-    branches: [feature/buddy-handsfree-b17]
+    branches: [feature/buddy-general-b18]
 permissions:
   contents: read
 jobs:
@@ -28,7 +28,7 @@ jobs:
       - name: Test local Buddy commands
         run: |
           mkdir -p /tmp/buddy-tests
-          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java backend/src/main/java/com/vijay/joyride/SpokenCommands.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java backend/src/main/java/com/vijay/joyride/BuddyLanguage.java tests/BuddyLanguageTest.java backend/src/main/java/com/vijay/joyride/WakeCommand.java backend/src/main/java/com/vijay/joyride/VoiceMessage.java tests/WakeCommandTest.java backend/src/main/java/com/vijay/joyride/Tanglish.java backend/src/main/java/com/vijay/joyride/RequestedRead.java backend/src/main/java/com/vijay/joyride/ScheduledCommand.java tests/BuddyB17Test.java
+          javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java backend/src/main/java/com/vijay/joyride/SpokenCommands.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java backend/src/main/java/com/vijay/joyride/BuddyLanguage.java tests/BuddyLanguageTest.java backend/src/main/java/com/vijay/joyride/WakeCommand.java backend/src/main/java/com/vijay/joyride/VoiceMessage.java tests/WakeCommandTest.java backend/src/main/java/com/vijay/joyride/Tanglish.java backend/src/main/java/com/vijay/joyride/RequestedRead.java backend/src/main/java/com/vijay/joyride/ScheduledCommand.java tests/BuddyB17Test.java backend/src/main/java/com/vijay/joyride/GeneralVoice.java tests/BuddyB18Test.java
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyCommandTest
           java -cp /tmp/buddy-tests com.vijay.joyride.AppSafetyTest
           java -cp /tmp/buddy-tests com.vijay.joyride.LocalLessonTest
@@ -38,30 +38,31 @@ jobs:
           for i in $(seq 1 20); do
             java -cp /tmp/buddy-tests com.vijay.joyride.BuddyB17Test
           done
+          java -cp /tmp/buddy-tests com.vijay.joyride.BuddyB18Test
       - name: Archive separate source sets
         run: |
-          zip -qr Buddy-B17-frontend.zip frontend
-          zip -qr Buddy-B17-backend.zip backend
-          git archive --format=zip HEAD > Buddy-B17-full-source.zip
+          zip -qr Buddy-B18-frontend.zip frontend
+          zip -qr Buddy-B18-backend.zip backend
+          git archive --format=zip HEAD > Buddy-B18-full-source.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B17-source
+          name: Buddy-B18-source
           path: |
-            Buddy-B17-frontend.zip
-            Buddy-B17-backend.zip
-            Buddy-B17-full-source.zip
+            Buddy-B18-frontend.zip
+            Buddy-B18-backend.zip
+            Buddy-B18-full-source.zip
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B17-debug.apk
-          sha256sum Buddy-B17-debug.apk > Buddy-B17-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B18-debug.apk
+          sha256sum Buddy-B18-debug.apk > Buddy-B18-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B17-APK
+          name: Buddy-B18-APK
           path: |
-            Buddy-B17-debug.apk
-            Buddy-B17-debug.apk.sha256
+            Buddy-B18-debug.apk
+            Buddy-B18-debug.apk.sha256
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -80,7 +81,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B17-emulator
-          path: Buddy-B17-emulator.png
+          name: Buddy-B18-emulator
+          path: Buddy-B18-emulator.png
           if-no-files-found: ignore
 
