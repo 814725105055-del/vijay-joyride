@@ -1,4 +1,4 @@
-# Vijay Joyride — Buddy B11
+# Vijay Joyride — Buddy B12
 
 Full Android Java source is in [frontend](frontend) and [backend](backend). Automated tests are in [tests](tests), build workflow in [.github/workflows/build.yml](.github/workflows/build.yml). See [CHANGELOG.md](CHANGELOG.md) for version history.
 
@@ -70,3 +70,7 @@ The gift opens, Buddy spins twice, then a setup page shows microphone, accessibi
 ## VS Code development
 
 See [VS-CODE.md](VS-CODE.md). The project includes VS Code tasks for prerequisite checks, source tests, APK build/lint, and authorized ADB installation.
+
+## B12 — HONOR guidance and manual payment assist
+
+Use the explicit command Buddy pay 500 to Sudarshan, or open Prepare payment draft. A name is only a label; the user must independently verify and enter the exact UPI ID. Confirm the separate draft, then choose a trusted payment app if it supports generic UPI intent. Buddy clears screen data and disables its accessibility service before the handoff; re-enable it manually afterward. It never reads payment screens, enters PINs, authenticates, sends money or verifies transaction success. No payment data is stored or sent to AI. UPI app compatibility and fingerprint/PIN behavior are controlled by the payment app, not Buddy. No live payment test. HONOR MagicOS guidance is conditional on device manufacturer; physical X9c testing remains pending.

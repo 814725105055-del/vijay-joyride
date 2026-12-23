@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
         send=button(main,"Send",this::confirmSend);
         button(main,"Browse installed apps",()->chooseApp(""));
         button(main,"Replay setup & permissions",()->startActivity(new Intent(this,WelcomeActivity.class)));
+        button(main,"Prepare payment draft (manual approval)",()->openPaymentDraft(null));
         output=label(main,"",16,INK); output.setTextIsSelectable(true);
         speak=button(main,"Read response aloud",()->{
             if (ttsReady && !lastReply.isEmpty()) {
@@ -434,10 +435,20 @@ public final class MainActivity extends Activity {
         }
         showReply("WhatsApp is not installed or unavailable.");
     }
+    private void openPaymentDraft(PaymentDraft draft){
+        if(locked()){toast("Unlock your phone first.");return;}
+        clearProposal();Session.clearAction();Session.clearCapture();
+        Intent intent=new Intent(this,PaymentAssistActivity.class);
+        if(draft!=null){intent.putExtra("recipient",draft.recipient);intent.putExtra("amount",draft.amount);}
+        startActivity(intent);
+    }
     private void confirmSend(){
         if(busy)return;
         String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
+        PaymentDraft payment=PaymentDraft.parseCommand(p);
+        if(payment!=null){openPaymentDraft(payment);return;}
+        if(PaymentDraft.looksLikePayment(p)){showReply("Enter a valid payment draft, or use Prepare payment draft. No money was sent.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
         if(handleLocal(p)||handleLesson(p))return;
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}

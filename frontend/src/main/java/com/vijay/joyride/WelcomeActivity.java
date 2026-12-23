@@ -42,7 +42,7 @@ public final class WelcomeActivity extends Activity {
         Button reveal=button(page,"Open your gift",()->reveal());gift.setOnClickListener(v->reveal());
         permissions=new LinearLayout(this);permissions.setOrientation(LinearLayout.VERTICAL);page.addView(permissions,new LinearLayout.LayoutParams(-1,-2));
         text(permissions,"Choose what Buddy can do",22,INK,true);
-        text(permissions,"You can skip any permission and change it later. Buddy never accesses payment, banking, or password screens.",14,MUTED,false);
+        text(permissions,"You can skip any permission and change it later. Buddy never reads payment, banking, or password screens. A payment draft can be handed off to your own payment app for manual confirmation.",14,MUTED,false);
         micStatus=permission("Microphone","For voice commands while you speak. Optional; typing still works.","Allow microphone",()->{
             if(checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED)
                 requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},71);
@@ -50,6 +50,14 @@ public final class WelcomeActivity extends Activity {
         });
         controlsStatus=permission("Accessibility & floating Buddy","Lets you see Buddy over other apps and use individually approved screen actions. Android requires you to enable the service yourself.","Open accessibility settings",()->openSettings(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         batteryStatus=permission("Background availability","Optional: review Android battery settings if the floating service gets stopped. No always-on microphone or guaranteed background running.","Review battery settings",()->openSettings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        if(android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT).contains("honor")){
+            text(permissions,"HONOR / MagicOS setup",18,INK,true);
+            text(permissions,"If Buddy is stopped in the background, search Android Settings for App launch, select Buddy, and review Manage manually / Run in background. Menus vary by MagicOS version. Battery use may increase.",14,MUTED,false);
+            button(permissions,"Open Buddy app settings",()->{
+                try{startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName())));}
+                catch(ActivityNotFoundException|SecurityException e){Toast.makeText(this,"Open Settings and search for Buddy.",Toast.LENGTH_LONG).show();}
+            });
+        }
         button(permissions,"Start Buddy",()->{
             getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("complete",true).apply();
             startActivity(new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));finish();

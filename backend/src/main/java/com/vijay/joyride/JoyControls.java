@@ -31,6 +31,11 @@ public final class JoyControls extends AccessibilityService {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         showOverlay();
     }
+    void suspendForPayment(){
+        paused=true;cancelTravel();Session.clearAction();Session.clearCapture();removeOverlay();
+        // Android requires an explicit user re-enable after a payment handoff.
+        disableSelf();
+    }
     void showOverlay() {
         paused = false;
         if (overlay != null || wm == null) { updateOverlay(); return; }
