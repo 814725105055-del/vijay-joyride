@@ -55,7 +55,7 @@ public final class JoyControls extends AccessibilityService {
             toast("Buddy paused. Open Buddy to show the icon again.");
             return true;
         });
-        int size=dp(60);
+        int size=dp(cursorSize());
         overlayParams = new WindowManager.LayoutParams(size,size,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
@@ -94,6 +94,11 @@ public final class JoyControls extends AccessibilityService {
         });
         try { wm.addView(overlay, overlayParams); updateOverlay(); }
         catch (RuntimeException e) { overlay = null; overlayParams=null; toast("Cannot display Buddy icon."); }
+    }
+    private int cursorSize(){return Math.max(44,Math.min(100,getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("cursor_size",60)));}
+    void applyCursorSize(){
+        if(overlay==null||overlayParams==null)return;
+        int size=dp(cursorSize());overlayParams.width=size;overlayParams.height=size;moveTo(overlayParams.x,overlayParams.y);
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void moveTo(int x,int y){

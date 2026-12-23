@@ -1,4 +1,4 @@
-name: Build Buddy B12 APK
+name: Build Buddy B13 APK
 on:
   workflow_dispatch:
   schedule:
@@ -35,28 +35,28 @@ jobs:
           java -cp /tmp/buddy-tests com.vijay.joyride.PaymentDraftTest
       - name: Archive separate source sets
         run: |
-          zip -qr Buddy-B12-frontend.zip frontend
-          zip -qr Buddy-B12-backend.zip backend
-          git archive --format=zip HEAD > Buddy-B12-full-source.zip
+          zip -qr Buddy-B13-frontend.zip frontend
+          zip -qr Buddy-B13-backend.zip backend
+          git archive --format=zip HEAD > Buddy-B13-full-source.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B12-source
+          name: Buddy-B13-source
           path: |
-            Buddy-B12-frontend.zip
-            Buddy-B12-backend.zip
-            Buddy-B12-full-source.zip
+            Buddy-B13-frontend.zip
+            Buddy-B13-backend.zip
+            Buddy-B13-full-source.zip
       - run: gradle --no-daemon :app:assembleDebug :app:lintDebug
       - name: Verify and name APK
         run: |
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B12-debug.apk
-          sha256sum Buddy-B12-debug.apk > Buddy-B12-debug.apk.sha256
+          cp app/build/outputs/apk/debug/app-debug.apk Buddy-B13-debug.apk
+          sha256sum Buddy-B13-debug.apk > Buddy-B13-debug.apk.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B12-APK
+          name: Buddy-B13-APK
           path: |
-            Buddy-B12-debug.apk
-            Buddy-B12-debug.apk.sha256
+            Buddy-B13-debug.apk
+            Buddy-B13-debug.apk.sha256
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -70,11 +70,11 @@ jobs:
           arch: x86_64
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: python3 tests/emulator_b12.py
+          script: python3 tests/emulator_b13.py
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B12-emulator
-          path: Buddy-B12-emulator.png
+          name: Buddy-B13-emulator
+          path: Buddy-B13-emulator.png
           if-no-files-found: ignore

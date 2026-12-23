@@ -23,6 +23,8 @@ public final class MainActivity extends Activity {
     private ImageView preview;
     private Button send, approve, discard, speak;
     private Switch useScreen, autoSpeak, offlineOnly;
+    private LinearLayout settingsPanel,snapshotPanel;
+    private Button settingsButton;
     private android.speech.SpeechRecognizer offlineRecognizer;
     private static final int AUDIO_PERMISSION=43;
     private android.content.SharedPreferences lessons;
@@ -58,76 +60,78 @@ public final class MainActivity extends Activity {
         avatar=new BuddyFaceView(this);hero.addView(avatar,new LinearLayout.LayoutParams(dp(58),dp(58)));
         TextView heading=new TextView(this);heading.setText("Buddy");heading.setTextColor(INK);heading.setTextSize(30);heading.setTypeface(null,android.graphics.Typeface.BOLD);
         hero.addView(heading);main.addView(hero);
-        label(main,"உன் குரல், உன் உதவியாளர் • Voice assistant",15,MUTED);
-        section(main,"Talk to Buddy");
-        label(main,"Try: Buddy open Gemini • Buddy Google search: weather • Buddy type: வணக்கம்",13,MUTED);
-        language=new Spinner(this);
-        language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Tamil (India)","English (India)"}));
-        main.addView(language);
-        prompt=field(main,"Ask a question or request an action…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        prompt.setMinLines(3); prompt.setSaveEnabled(false);
+        label(main,"Ready to help • உன் உதவியாளர்",15,MUTED);
+        button(main,"Start Buddy",()->{
+            if(JoyControls.instance!=null){JoyControls.instance.showOverlay();moveTaskToBack(true);}
+            else new AlertDialog.Builder(this).setTitle("Enable floating Buddy?")
+                .setMessage("Android requires your manual Accessibility approval. You can still use typed commands here.")
+                .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setNegativeButton("Not now",null).show();
+        });
+        prompt=field(main,"Say or type a command…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        prompt.setMinLines(2);prompt.setSaveEnabled(false);
         button(main,"🎙 Speak to Buddy",this::listen);
-        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only Buddy (no cloud AI or network speech)");
-        offlineOnly.setChecked(false);main.addView(offlineOnly);
-        button(main,"Teach Buddy a shortcut",this::teachHelp);
-        button(main,"Saved offline lessons",this::showLessons);
-        autoSpeak=new Switch(this); autoSpeak.setText("Speak replies aloud"); autoSpeak.setChecked(true); main.addView(autoSpeak);
         send=button(main,"Send",this::confirmSend);
-        button(main,"Browse installed apps",()->chooseApp(""));
-        button(main,"Replay setup & permissions",()->startActivity(new Intent(this,WelcomeActivity.class)));
-        button(main,"Prepare payment draft (manual approval)",()->openPaymentDraft(null));
-        output=label(main,"",16,INK); output.setTextIsSelectable(true);
-        speak=button(main,"Read response aloud",()->{
-            if (ttsReady && !lastReply.isEmpty()) {
-                if (prepareVoice()) tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
-                else toast("Install a compatible text-to-speech language.");
-            } else toast("No response or speech engine not ready.");
-        });
-        speak.setEnabled(false);
-        proposalLabel=label(main,"",16,INK); proposalLabel.setTextIsSelectable(true);
+        output=label(main,"",16,INK);output.setTextIsSelectable(true);
+        proposalLabel=label(main,"",16,INK);proposalLabel.setTextIsSelectable(true);
         approve=button(main,"Approve one action and return to app",this::approveAction);
-        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction(); clearProposal(); if(JoyControls.instance!=null)JoyControls.instance.updateOverlay(); toast("Action cancelled.");});
-        button(main,"Clear conversation",()->{recent.clear();lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
-        button(main,"Preview Buddy animation",()->{
-            BuddyFaceView.Mood[] moods={BuddyFaceView.Mood.WORK,BuddyFaceView.Mood.HAPPY,BuddyFaceView.Mood.SAD,BuddyFaceView.Mood.TIRED,BuddyFaceView.Mood.LISTEN};
-            BuddyFaceView.Mood item=moods[previewMood++%moods.length];
-            mood(item,"Preview: "+item.name().toLowerCase(Locale.ROOT),3000);
-            toast("Preview: "+item.name().toLowerCase(Locale.ROOT));
+        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction();clearProposal();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();toast("Action cancelled.");});
+        settingsButton=button(main,"Settings",()->{
+            boolean show=settingsPanel.getVisibility()!=View.VISIBLE;
+            settingsPanel.setVisibility(show?View.VISIBLE:View.GONE);settingsButton.setText(show?"Close settings":"Settings");
         });
-        section(main,"Connection");
-        provider=new Spinner(this);
-        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Gemini (free-tier eligible)","OpenAI"}));
-        main.addView(provider);
-        model=field(main,"Model ID",InputType.TYPE_CLASS_TEXT);
-        model.setText("gemini-3.1-flash-lite");
+        snapshotPanel=new LinearLayout(this);snapshotPanel.setOrientation(LinearLayout.VERTICAL);main.addView(snapshotPanel);
+        captureLabel=label(snapshotPanel,"No snapshot",14,MUTED);
+        preview=new ImageView(this);preview.setAdjustViewBounds(true);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        snapshotPanel.addView(preview,new LinearLayout.LayoutParams(-1,dp(220)));preview.setVisibility(View.GONE);
+        useScreen=new Switch(this);useScreen.setText("Include displayed snapshot in next AI request");snapshotPanel.addView(useScreen);
+        button(snapshotPanel,"Discard snapshot",()->{Session.clearCapture();Session.clearAction();clearProposal();refreshCapture();});
+        snapshotPanel.setVisibility(View.GONE);
+
+        settingsPanel=new LinearLayout(this);settingsPanel.setOrientation(LinearLayout.VERTICAL);main.addView(settingsPanel);
+        section(settingsPanel,"Voice & learning");
+        language=new Spinner(this);language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Tamil (India)","English (India)"}));settingsPanel.addView(language);
+        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(false);settingsPanel.addView(offlineOnly);
+        autoSpeak=new Switch(this);autoSpeak.setText("Speak replies aloud");autoSpeak.setChecked(true);settingsPanel.addView(autoSpeak);
+        button(settingsPanel,"Teach Buddy a shortcut",this::teachHelp);
+        button(settingsPanel,"Saved offline lessons",this::showLessons);
+        speak=button(settingsPanel,"Read response aloud",()->{
+            if(ttsReady&&!lastReply.isEmpty()&&prepareVoice())tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
+            else toast("No compatible voice or response.");
+        });speak.setEnabled(false);
+        button(settingsPanel,"Clear conversation",()->{recent.clear();lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
+        section(settingsPanel,"Cursor");
+        int size=getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("cursor_size",60);
+        TextView sizeText=label(settingsPanel,"Size: "+size+" dp",14,MUTED);
+        SeekBar sizeBar=new SeekBar(this);sizeBar.setMax(56);sizeBar.setProgress(Math.max(0,Math.min(56,size-44)));settingsPanel.addView(sizeBar);
+        sizeBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onStartTrackingTouch(SeekBar b){}
+            public void onStopTrackingTouch(SeekBar b){int newSize=b.getProgress()+44;getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putInt("cursor_size",newSize).apply();if(JoyControls.instance!=null)JoyControls.instance.applyCursorSize();}
+            public void onProgressChanged(SeekBar b,int progress,boolean fromUser){sizeText.setText("Size: "+(progress+44)+" dp");}
+        });
+        button(settingsPanel,"Preview Buddy animation",()->{
+            BuddyFaceView.Mood[] moods={BuddyFaceView.Mood.WORK,BuddyFaceView.Mood.HAPPY,BuddyFaceView.Mood.SAD,BuddyFaceView.Mood.TIRED,BuddyFaceView.Mood.LISTEN};
+            BuddyFaceView.Mood item=moods[previewMood++%moods.length];mood(item,"Preview: "+item.name().toLowerCase(Locale.ROOT),3000);
+        });
+        section(settingsPanel,"Optional AI connection");
+        label(settingsPanel,"Local commands need no account. Open Gemini or ChatGPT normally using commands. API access is separate; a provider API key is optional and free-tier limits vary.",13,MUTED);
+        provider=new Spinner(this);provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Gemini API (if eligible for free tier)","OpenAI API"}));settingsPanel.addView(provider);
+        model=field(settingsPanel,"Supported model ID",InputType.TYPE_CLASS_TEXT);model.setText("gemini-3.1-flash-lite");
         provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id) {
-                model.setText(pos==0?"gemini-3.1-flash-lite":"gpt-4o-mini"); if (key!=null) key.setText(""); recent.clear();
-            }
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){model.setText(pos==0?"gemini-3.1-flash-lite":"gpt-4o-mini");if(key!=null)key.setText("");recent.clear();}
             @Override public void onNothingSelected(AdapterView<?> parent){}
         });
-        key=field(main,"API key (session only)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        key.setSaveEnabled(false);
-        model.setSaveEnabled(false);
-        label(main,"Personal testing only. Your key and approved requests go directly to the selected provider. API billing is separate from ChatGPT.",13,MUTED);
-        section(main,"Screen access");
-        status=label(main,"Checking controls…",14,MUTED);
-        button(main,"Enable Android accessibility controls",()->{
-            new AlertDialog.Builder(this).setTitle("Enable Joyride Controls?")
-                .setMessage("Android grants this service access to the screen and UI controls. Joyride only captures when you tap the visible Joy button, asks before sending a snapshot, and performs one approved action at a time. Long-press Joy to pause or disable the service in Settings. Banking, payment and browser screens are excluded.")
-                .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
-                .setNegativeButton("Cancel",null).show();
-        });
-        button(main,"Show Joy capture button",()->{
-            if (JoyControls.instance==null) toast("Enable accessibility controls first.");
-            else { JoyControls.instance.showOverlay(); toast("Drag Buddy anywhere; tap to capture and speak; hold to pause."); }
-        });
-        captureLabel=label(main,"No snapshot. Switch apps and tap Buddy.",14,MUTED);
-        preview=new ImageView(this); preview.setAdjustViewBounds(true); preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        main.addView(preview,new LinearLayout.LayoutParams(-1,dp(260))); preview.setVisibility(View.GONE);
-        useScreen=new Switch(this); useScreen.setText("Include this snapshot in the next request"); useScreen.setChecked(false); main.addView(useScreen);
-        button(main,"Discard snapshot",()->{Session.clearCapture();Session.clearAction();clearProposal(); refreshCapture();});
+        key=field(settingsPanel,"API key (session only)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);key.setSaveEnabled(false);model.setSaveEnabled(false);
+        section(settingsPanel,"Permissions & tools");
+        status=label(settingsPanel,"Checking controls…",14,MUTED);
+        button(settingsPanel,"Replay setup & permissions",()->startActivity(new Intent(this,WelcomeActivity.class)));
+        button(settingsPanel,"Open accessibility settings",()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        button(settingsPanel,"Review battery settings",()->{try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(RuntimeException e){toast("Open Android battery settings manually.");}});
+        if(android.os.Build.MANUFACTURER.toLowerCase(Locale.ROOT).contains("honor"))label(settingsPanel,"HONOR / MagicOS: search Settings for App launch and review Buddy's Run in background setting if needed.",13,MUTED);
+        button(settingsPanel,"Browse installed apps",()->chooseApp(""));
+        button(settingsPanel,"Prepare payment draft (manual approval)",()->openPaymentDraft(null));
+        settingsPanel.setVisibility(View.GONE);
+
         clearProposal();
         tts=new TextToSpeech(this,s->ttsReady=s==TextToSpeech.SUCCESS);
         refreshCapture();
@@ -167,11 +171,12 @@ public final class MainActivity extends Activity {
     private void refreshCapture(){
         status.setText(JoyControls.instance==null?"Controls disabled":"Controls connected • long-press Buddy to pause");
         if(Session.fresh()){
+            snapshotPanel.setVisibility(View.VISIBLE);
             preview.setImageBitmap(Session.screenshot);preview.setVisibility(View.VISIBLE);
             captureLabel.setText("Snapshot: "+Session.packageName+" • review before sending");
             useScreen.setEnabled(true);
         }else{
-            Session.clearCapture();preview.setImageDrawable(null);preview.setVisibility(View.GONE);
+            Session.clearCapture();snapshotPanel.setVisibility(View.GONE);preview.setImageDrawable(null);preview.setVisibility(View.GONE);
             captureLabel.setText("No current snapshot. Switch apps and tap Buddy.");
             useScreen.setChecked(false);useScreen.setEnabled(false);
         }
@@ -355,7 +360,7 @@ public final class MainActivity extends Activity {
         }
         proposal=new Session.Action(kind,target,value,pkg);proposalCapture=Session.capturedAt;
         proposalLabel.setText("Local action (no AI API):\n"+proposal.description());
-        proposalLabel.setVisibility(View.VISIBLE);approve.setVisibility(View.VISIBLE);
+        proposalLabel.setVisibility(View.VISIBLE);approve.setVisibility(View.VISIBLE);if(discard!=null)discard.setVisibility(View.VISIBLE);
         showReply("Review the action, approve, return to the app and tap the visible Buddy.");
     }
     private void searchGoogle(String query){
@@ -452,7 +457,7 @@ public final class MainActivity extends Activity {
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
         if(handleLocal(p)||handleLesson(p))return;
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}
-        if(k.isEmpty()||m.isEmpty()){showReply(languageTag().equals("ta-IN")?"நான் இங்கதான் இருக்கேன்! பொதுவான கேள்விகளுக்கு இலவச Gemini API key ஒன்றை இணைக்கவும். Apps திறக்கவும், நேரம் சொல்லவும் API key தேவையில்லை.":"I’m here! Connect a free-tier Gemini API key for general chat. Opening installed apps and telling the time need no AI key.");return;}
+        if(k.isEmpty()||m.isEmpty()){showReply("Local commands work without any account. Say Buddy open ChatGPT or Buddy open Gemini for their normal apps. For AI replies inside Buddy, connect a supported API in Settings.");return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
         boolean gem=provider.getSelectedItemPosition()==0;
         boolean attach=useScreen.isChecked() && Session.fresh();
@@ -483,7 +488,7 @@ public final class MainActivity extends Activity {
                     if(bitmap==null){ recent.addLast("User: "+p+"\nBuddy: "+reply); while(recent.size()>3)recent.removeFirst(); }
                     if(action!=null && !AppSafety.financial("",action.target) && !AppSafety.sensitiveText(action.target) && !AppSafety.sensitiveText(action.value) && Session.fresh() && Session.capturedAt==stamp){
                         proposal=action;proposalCapture=stamp;proposalLabel.setText("Proposed action:\n"+action.description());
-                        approve.setVisibility(View.VISIBLE);proposalLabel.setVisibility(View.VISIBLE);
+                        approve.setVisibility(View.VISIBLE);proposalLabel.setVisibility(View.VISIBLE);if(discard!=null)discard.setVisibility(View.VISIBLE);
                     }
                 });
             }catch(Exception e){
@@ -510,6 +515,7 @@ public final class MainActivity extends Activity {
         proposal=null;proposalCapture=0;
         if(proposalLabel!=null){proposalLabel.setText("");proposalLabel.setVisibility(View.GONE);}
         if(approve!=null)approve.setVisibility(View.GONE);
+        if(discard!=null)discard.setVisibility(View.GONE);
     }
     @Override protected void onDestroy(){
         stopOffline();handler.removeCallbacksAndMessages(null);network.shutdownNow();

@@ -6,8 +6,8 @@ android {
         applicationId 'com.vijay.joyride'
         minSdk 30
         targetSdk 35
-        versionCode 12
-        versionName '12.0.0-beta'
+        versionCode 13
+        versionName '13.0.0-beta'
     }
     sourceSets {
         main {
