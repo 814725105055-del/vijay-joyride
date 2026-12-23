@@ -129,4 +129,10 @@ with open("Buddy-B20-emulator.png","wb") as f:
 logs=adb("logcat","-d","-s","AndroidRuntime:E")
 assert "FATAL EXCEPTION" not in logs,logs
 print("PASS: no fatal runtime error")
+# Aggregate memory only; no personal data or actual message contents in the report.
+mem=adb("shell","dumpsys","meminfo","com.vijay.joyride")
+for line in mem.splitlines():
+    if "TOTAL PSS:" in line or re.match(r"^\s*TOTAL\s+\d+",line):print("EMULATOR RAM:",line.strip())
+print("EMULATOR RAM: measured after cursor test; not physical HONOR and not active microphone")
+
 

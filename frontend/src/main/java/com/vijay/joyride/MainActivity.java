@@ -173,7 +173,7 @@ public final class MainActivity extends Activity {
     }
     private void section(LinearLayout main,String s){TextView t=label(main,s,20,TEAL);t.setTypeface(null,android.graphics.Typeface.BOLD);t.setPadding(0,dp(23),0,dp(8));}
     private EditText field(LinearLayout parent,String hint,int type){
-        EditText e=new EditText(this); e.setHint(hint);e.setTextColor(INK);e.setInputType(type);e.setSaveEnabled(false); parent.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
+        EditText e=new EditText(this); e.setHint(hint);e.setTextColor(INK);e.setInputType(type);e.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);e.setSaveEnabled(false); parent.addView(e,new LinearLayout.LayoutParams(-1,-2));return e;
     }
     private Button button(LinearLayout parent,String title,Runnable action){
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setOnClickListener(v->action.run());parent.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
