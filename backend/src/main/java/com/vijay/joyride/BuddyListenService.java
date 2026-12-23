@@ -94,10 +94,10 @@ public final class BuddyListenService extends Service {
                         if(cmd!=null){
                             JoyControls c=JoyControls.instance;
                             if(cmd.isEmpty()){armedUntil=SystemClock.elapsedRealtime()+7000;if(c!=null)c.react(BuddyFaceView.Mood.LISTEN,"Buddy listening",7000);}
-                            else if(c!=null){release();c.voiceCommand(cmd);}
+                            else if(c!=null){c.voiceCommand(cmd);}
                         }
                     }
-                    h.postDelayed(BuddyListenService.this::listen,180);
+                    h.postDelayed(BuddyListenService.this::listen,100);
                 }
             });
             Intent request=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
