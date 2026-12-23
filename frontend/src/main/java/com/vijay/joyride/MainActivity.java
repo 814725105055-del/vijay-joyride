@@ -20,9 +20,8 @@ public final class MainActivity extends Activity {
     private EditText key, model, prompt;
     private Spinner provider, language;
     private TextView status, output, captureLabel, proposalLabel;
-    private ImageView preview;
     private Button send, approve, discard, speak;
-    private Switch useScreen, autoSpeak, offlineOnly;
+    private Switch autoSpeak, offlineOnly;
     private LinearLayout settingsPanel,snapshotPanel;
     private Button settingsButton, speakerButton;
     private android.speech.SpeechRecognizer offlineRecognizer;
@@ -30,7 +29,6 @@ public final class MainActivity extends Activity {
     private long voiceSequence;
     private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44;
     private android.content.SharedPreferences lessons;
-    private final ArrayDeque<String> recent = new ArrayDeque<>();
     private Session.Action proposal;
     private long proposalCapture;
     private String lastReply="";
@@ -84,10 +82,8 @@ public final class MainActivity extends Activity {
         Button photoButton=button(quick,"Photo",this::pickPhoto);photoButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         snapshotPanel=new LinearLayout(this);snapshotPanel.setOrientation(LinearLayout.VERTICAL);main.addView(snapshotPanel);
         captureLabel=label(snapshotPanel,"No snapshot",14,MUTED);
-        preview=new ImageView(this);preview.setAdjustViewBounds(true);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        snapshotPanel.addView(preview,new LinearLayout.LayoutParams(-1,dp(220)));preview.setVisibility(View.GONE);
-        useScreen=new Switch(this);useScreen.setText("Include displayed snapshot in next AI request");snapshotPanel.addView(useScreen);
-        button(snapshotPanel,"Discard snapshot",()->{Session.clearCapture();Session.clearAction();clearProposal();refreshCapture();});
+        label(snapshotPanel,"Local app context only. No screenshot collected or uploaded.",13,MUTED);
+        button(snapshotPanel,"Discard app context",()->{Session.clearCapture();Session.clearAction();clearProposal();refreshCapture();});
         snapshotPanel.setVisibility(View.GONE);
 
         settingsPanel=new LinearLayout(this);settingsPanel.setOrientation(LinearLayout.VERTICAL);main.addView(settingsPanel);
@@ -98,7 +94,7 @@ public final class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> p,View v,int pos,long id){getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putInt("language",pos).apply();}
             public void onNothingSelected(AdapterView<?> p){}
         });
-        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",false));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
+        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",true));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
         autoSpeak=new Switch(this);autoSpeak.setText("Speaker • spoken replies and action status");autoSpeak.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true));settingsPanel.addView(autoSpeak);autoSpeak.setOnCheckedChangeListener((b,c)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("sound",c).apply();speakerButton.setText(c?"Speaker on":"Speaker off");if(!c){if(tts!=null)tts.stop();if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();}});
         button(settingsPanel,"Teach Buddy a shortcut",this::teachHelp);
         button(settingsPanel,"Saved offline lessons",this::showLessons);
@@ -106,7 +102,7 @@ public final class MainActivity extends Activity {
             if(autoSpeak.isChecked()&&ttsReady&&!lastReply.isEmpty()&&prepareVoice())tts.speak(lastReply,TextToSpeech.QUEUE_FLUSH,null,"joy-reply");
             else toast("No compatible voice or response.");
         });speak.setEnabled(false);
-        button(settingsPanel,"Clear conversation",()->{recent.clear();lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
+        button(settingsPanel,"Clear conversation",()->{lastReply="";output.setText("");speak.setEnabled(false);prompt.setText("");});
         section(settingsPanel,"Cursor");
         int size=getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("cursor_size",60);
         TextView sizeText=label(settingsPanel,"Size: "+size+" dp",14,MUTED);
@@ -121,11 +117,11 @@ public final class MainActivity extends Activity {
             BuddyFaceView.Mood item=moods[previewMood++%moods.length];mood(item,"Preview: "+item.name().toLowerCase(Locale.ROOT),3000);
         });
         section(settingsPanel,"Optional AI connection");
-        label(settingsPanel,"Local commands need no account. Open Gemini or ChatGPT normally using commands. API access is separate; a provider API key is optional and free-tier limits vary.",13,MUTED);
+        label(settingsPanel,"Local commands need no account. Optional AI sends only the current reviewed text; screen images and prior messages are never attached. API charges and free-tier limits vary.",13,MUTED);
         provider=new Spinner(this);provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Gemini API (if eligible for free tier)","OpenAI API"}));settingsPanel.addView(provider);
         model=field(settingsPanel,"Supported model ID",InputType.TYPE_CLASS_TEXT);model.setText("gemini-3.1-flash-lite");
         provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){model.setText(pos==0?"gemini-3.1-flash-lite":"gpt-4o-mini");if(key!=null)key.setText("");recent.clear();}
+            @Override public void onItemSelected(AdapterView<?> parent,View view,int pos,long id){model.setText(pos==0?"gemini-3.1-flash-lite":"gpt-4o-mini");if(key!=null)key.setText("");}
             @Override public void onNothingSelected(AdapterView<?> parent){}
         });
         key=field(settingsPanel,"API key (session only)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);key.setSaveEnabled(false);model.setSaveEnabled(false);
@@ -149,12 +145,12 @@ public final class MainActivity extends Activity {
     }
     private final Runnable expiryCheck=new Runnable(){
         @Override public void run() {
-            if (!Session.fresh() && preview!=null && preview.getVisibility()==View.VISIBLE) { clearProposal(); refreshCapture(); }
+            if (!Session.fresh() && snapshotPanel!=null && snapshotPanel.getVisibility()==View.VISIBLE) { clearProposal(); refreshCapture(); }
             handler.postDelayed(this,1000);
         }
     };
     @Override protected void onResume(){super.onResume(); if(status!=null) refreshCapture();}
-    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); useScreen.setChecked(false); refreshCapture(); maybeVoice(intent);}
+    @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); refreshCapture(); maybeVoice(intent);}
     private void maybeVoice(Intent intent){
         if(intent!=null&&Session.consumeVoice(intent.getStringExtra("voiceToken"))){
             intent.removeExtra("voiceToken");handler.postDelayed(()->{if(!isDestroyed()&&!locked()&&!busy)listen();},400);
@@ -181,13 +177,10 @@ public final class MainActivity extends Activity {
         status.setText(JoyControls.instance==null?"Controls disabled":"Controls connected • long-press Buddy to pause");
         if(Session.fresh()){
             snapshotPanel.setVisibility(View.VISIBLE);
-            preview.setImageBitmap(Session.screenshot);preview.setVisibility(View.VISIBLE);
-            captureLabel.setText("Snapshot: "+Session.packageName+" • review before sending");
-            useScreen.setEnabled(true);
+            captureLabel.setText("Local app: "+Session.packageName+" • expires in 60 seconds");
         }else{
-            Session.clearCapture();snapshotPanel.setVisibility(View.GONE);preview.setImageDrawable(null);preview.setVisibility(View.GONE);
-            captureLabel.setText("No current snapshot. Switch apps and tap Buddy.");
-            useScreen.setChecked(false);useScreen.setEnabled(false);
+            Session.clearCapture();snapshotPanel.setVisibility(View.GONE);
+            captureLabel.setText("No active app context. Switch apps and tap Buddy.");
         }
     }
     private int languageIndex(){return language==null?0:BuddyLanguage.safe(language.getSelectedItemPosition());}
@@ -228,6 +221,11 @@ public final class MainActivity extends Activity {
         }catch(RuntimeException e){toast("Microphone service could not start. Review permissions.");}
     }
     private void listen(){
+        if(!offlineOnly.isChecked()){new AlertDialog.Builder(this).setTitle("Online speech?").setMessage("Your selected Android speech provider may process this one recording online. No automatic upload by Buddy.").setNegativeButton("Cancel",null).setPositiveButton("Listen",(d,w)->listenAuthorized()).show();return;}
+        listenAuthorized();
+    }
+    private void listenAuthorized(){
+        if(locked())return;
         if(voiceActive){toast("Already listening. Finish your command.");return;}
         if(busy){toast("AI request is still running. Try again shortly.");return;}
         if(tts!=null)tts.stop();
@@ -279,7 +277,7 @@ public final class MainActivity extends Activity {
         catch(RuntimeException e){voiceActive=false;externalVoice=false;output.setText("No speech service available. Type a command.");}
     }
     private void acceptVoice(ArrayList<String> words){
-        if(words==null||words.isEmpty()){output.setText("No words recognized. Try again.");return;}
+        if(locked()||words==null||words.isEmpty()){output.setText("No words recognized. Try again.");return;}
         prompt.setText(words.get(0));if(!busy)confirmSend();
     }
     private void stopOffline(){
@@ -357,7 +355,7 @@ public final class MainActivity extends Activity {
         KeyguardManager kg=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
         return kg!=null && kg.isDeviceLocked();
     }
-    private boolean prepareVoice(){return VoiceFeedback.prepare(this,tts,languageIndex(),offlineOnly!=null&&offlineOnly.isChecked());}
+    private boolean prepareVoice(){return VoiceFeedback.prepare(this,tts,languageIndex(),true);}
     private void speakStatus(String msg){
         if(autoSpeak!=null&&autoSpeak.isChecked()&&ttsReady&&prepareVoice())tts.speak(msg,TextToSpeech.QUEUE_FLUSH,null,"buddy-status");
     }
@@ -408,10 +406,10 @@ public final class MainActivity extends Activity {
     private void proposeLocal(String kind,String target,String value){
         clearProposal(); Session.clearAction();
         if(locked()||JoyControls.instance==null||!Session.fresh()){
-            showReply("First open the destination app, focus its text field if typing, and tap floating Buddy to capture its permitted screen. No API key needed.");return;
+            showReply("First open the destination app, focus its text field if typing, and tap floating Buddy to identify the active app. No API key needed.");return;
         }
         String pkg=Session.packageName;
-        if(SafetyGate.screenBlocked(this,pkg)||AppSafety.financial("",target)||AppSafety.sensitiveText(target)||AppSafety.sensitiveText(value)){
+        if((kind.equals("click")&&PrivacyPolicy.genericShareControl(target))||SafetyGate.screenBlocked(this,pkg)||AppSafety.financial("",target)||AppSafety.sensitiveText(target)||AppSafety.sensitiveText(value)){
             showReply("Buddy does not access payment, banking or protected screens.");return;
         }
         proposal=new Session.Action(kind,target,value,pkg);proposalCapture=Session.capturedAt;
@@ -472,9 +470,9 @@ public final class MainActivity extends Activity {
     private void sharePickedPhoto(android.net.Uri uri){
         if(locked()||!"content".equals(uri.getScheme())){showReply("Photo could not be accessed.");return;}
         String mime;try{mime=getContentResolver().getType(uri);}catch(SecurityException e){showReply("Photo access expired. Select it again.");return;}
-        if(mime!=null&&!mime.startsWith("image/")){showReply("Choose an image.");return;}
+        if(mime==null||!mime.startsWith("image/")){showReply("Choose an image.");return;}
         new AlertDialog.Builder(this).setTitle("Share selected photo?")
-            .setMessage("Only the image you picked will be shared with the app you choose. Review the recipient and press Send yourself.")
+            .setMessage("Only this selected image is shared with WhatsApp or Instagram. Check the exact recipient and press Send yourself. Buddy does not upload or save it.")
             .setNegativeButton("Cancel",null).setPositiveButton("Choose app",(d,w)->{
                 Intent share=new Intent(Intent.ACTION_SEND).setType(mime==null?"image/*":mime)
                     .putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
@@ -510,7 +508,8 @@ public final class MainActivity extends Activity {
             if(r.activityInfo==null||!r.activityInfo.exported)continue;
             String label=r.loadLabel(pm).toString(), pkg=r.activityInfo.packageName;
             if(pkg.equals(getPackageName())||SafetyGate.blockedApp(this,pkg,label))continue;
-            safe.add(r);labels.add(label);
+            if(intent.getType()!=null&&intent.getType().startsWith("image/")&&!PrivacyPolicy.photoDestination(pkg))continue;
+            safe.add(r);labels.add(label+" ("+pkg+")");
         }
         if(safe.isEmpty()){showReply("No compatible non-financial app available.");return;}
         new AlertDialog.Builder(this).setTitle(title).setItems(labels.toArray(new String[0]),(d,index)->{
@@ -542,7 +541,7 @@ public final class MainActivity extends Activity {
         startActivity(intent);
     }
     private void confirmSend(){
-        if(busy)return;
+        if(busy||locked())return;
         String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
         
@@ -553,37 +552,28 @@ public final class MainActivity extends Activity {
         if(k.isEmpty()||m.isEmpty()){output.setText("Command not recognised: "+p+"\nTry: YouTube open / யூடியூப் போ / டைப் பண்ணு hello / message Sudarsan saying Hi / share photo. These need no API. Edit the recognised words and press Send.");mood(BuddyFaceView.Mood.SAD,"Command needs clarification",2000);return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
         boolean gem=provider.getSelectedItemPosition()==0;
-        boolean attach=useScreen.isChecked() && Session.fresh();
-        android.graphics.Bitmap bitmap=attach?Session.screenshot:null;
-        String pkg=attach?Session.packageName:""; long stamp=attach?Session.capturedAt:0;
-        new AlertDialog.Builder(this).setTitle("Send to "+(gem?"Gemini":"OpenAI")+"?")
-            .setMessage("This sends your command"+(attach?" and the displayed snapshot from "+pkg:" (no screen image)")+
-                " to the selected AI provider. Up to three recent text exchanges may be included for context. Do not include confidential information. Free-tier limits or API charges may apply.")
+        if(!PrivacyPolicy.cloudTextAllowed(p)){showReply("Private or credential-like text cannot be sent to AI. Use a local command.");return;}
+        new AlertDialog.Builder(this).setTitle("Send this text to "+(gem?"Gemini":"OpenAI")+"?")
+            .setMessage("Only this exact command is sent. No screenshot, photo, contact list, messages or previous conversation is attached. Provider processing and charges may apply.")
             .setNegativeButton("Cancel",null).setPositiveButton("Send",(d,w)->{
-                if(attach && (!Session.fresh()||Session.capturedAt!=stamp)){toast("Snapshot expired. Capture again.");return;}
-                ask(gem,k,m,p,bitmap,pkg,stamp);
+                if(!locked()&&!offlineOnly.isChecked())ask(gem,k,m,p);
             }).show();
     }
-    private void ask(boolean gem,String k,String m,String p,android.graphics.Bitmap bitmap,String pkg,long stamp){
+    private void ask(boolean gem,String k,String m,String p){
         long now=SystemClock.elapsedRealtime();if(now-workWindow>60000){localWork=0;workWindow=now;}localWork++;
         mood(localWork>=4?BuddyFaceView.Mood.TIRED:BuddyFaceView.Mood.WORK,"Buddy processing",0);
         busy=true;send.setEnabled(false);clearProposal();Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();
         output.setText("Waiting for AI…");speak.setEnabled(false);speakStatus(BuddyLanguage.working(languageIndex()));
-        String contextPrompt=bitmap==null && !recent.isEmpty()? "Previous conversation (context only):\n"+String.join("\n",recent)+"\nNew user request: "+p:p;
         final String replyLanguage=BuddyLanguage.ai(languageIndex());
         network.submit(()->{
             try{
-                JSONObject result=AiClient.ask(gem,k,m,contextPrompt,bitmap,replyLanguage);
+                JSONObject result=AiClient.ask(gem,k,m,p,replyLanguage);
                 String reply=result.optString("reply","No answer provided.");
-                Session.Action action=Session.Action.parse(result.optJSONObject("action"),pkg);
                 runOnUiThread(()->{
                     if(isDestroyed())return;
-                    busy=false;send.setEnabled(true);showReply(reply);
-                    if(bitmap==null){ recent.addLast("User: "+p+"\nBuddy: "+reply); while(recent.size()>3)recent.removeFirst(); }
-                    if(action!=null && !AppSafety.financial("",action.target) && !AppSafety.sensitiveText(action.target) && !AppSafety.sensitiveText(action.value) && Session.fresh() && Session.capturedAt==stamp){
-                        proposal=action;proposalCapture=stamp;proposalLabel.setText("Proposed action:\n"+action.description());
-                        approve.setVisibility(View.VISIBLE);proposalLabel.setVisibility(View.VISIBLE);if(discard!=null)discard.setVisibility(View.VISIBLE);
-                    }
+                    busy=false;send.setEnabled(true);
+                    if(!locked())showReply(reply);
+                    else {output.setText("");lastReply="";}
                 });
             }catch(Exception e){
                 String message=e instanceof java.io.IOException && e.getMessage()!=null && e.getMessage().startsWith("Provider HTTP")?
@@ -594,7 +584,7 @@ public final class MainActivity extends Activity {
     }
     private void approveAction(){
         if(proposal==null || !Session.fresh() || proposalCapture!=Session.capturedAt || JoyControls.instance==null){
-            clearProposal();toast("Capture again and request a new action.");return;
+            clearProposal();toast("Open the destination app and tap Buddy again.");return;
         }
         Session.Action a=proposal;
         new AlertDialog.Builder(this).setTitle("Approve this one action?")

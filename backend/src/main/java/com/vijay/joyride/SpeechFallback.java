@@ -7,12 +7,8 @@ final class SpeechFallback {
     int index;
     SpeechFallback(String selected,boolean offlineAvailable,boolean networkAllowed,boolean systemAvailable){
         LinkedHashSet<Mode> set=new LinkedHashSet<>();
-        if(offlineAvailable)set.add(new Mode(selected,true));
-        if(networkAllowed&&systemAvailable)set.add(new Mode(selected,false));
-        for(String lang:new String[]{"en-IN","en-US"}){
-            if(offlineAvailable)set.add(new Mode(lang,true));
-            if(networkAllowed&&systemAvailable)set.add(new Mode(lang,false));
-        }
+        if(offlineAvailable)for(String language:new String[]{selected,"en-IN","en-US"})set.add(new Mode(language,true));
+        if(networkAllowed&&systemAvailable)for(String language:new String[]{selected,"en-IN","en-US"})set.add(new Mode(language,false));
         modes=List.copyOf(set);
     }
     Mode current(){return index<modes.size()?modes.get(index):null;}

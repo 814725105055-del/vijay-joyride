@@ -54,7 +54,7 @@ def cursor_frame():
 assert adb("shell","getprop","ro.build.version.sdk").strip()=="36"
 adb("shell","wm","size","720x1280")
 adb("shell","wm","density","160")
-print(adb("install","-r","Buddy-B19-debug.apk"))
+print(adb("install","-r","Buddy-B20-debug.apk"))
 adb("shell","input","keyevent","82")
 adb("logcat","-c")
 def start_buddy():
@@ -124,7 +124,7 @@ for attempt in range(3):
 assert after is not None,"Cursor did not move after 3 real drag attempts"
 assert abs(after[0]-before[0])>30 or abs(after[1]-before[1])>30
 print("PASS: cursor visibly moved:",before,"->",after)
-with open("Buddy-B19-emulator.png","wb") as f:
+with open("Buddy-B20-emulator.png","wb") as f:
     subprocess.run(["adb","exec-out","screencap","-p"],stdout=f,check=True)
 logs=adb("logcat","-d","-s","AndroidRuntime:E")
 assert "FATAL EXCEPTION" not in logs,logs
