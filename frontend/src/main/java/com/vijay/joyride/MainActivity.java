@@ -215,14 +215,17 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},47);return;
         }
         new AlertDialog.Builder(this).setTitle("Enable Hey Buddy?")
-            .setMessage("Buddy listens using the device's offline speech recognizer while unlocked. A foreground microphone notification remains visible; stop at any time. Speech support and speed depend on your phone.")
-            .setPositiveButton("Start listening",(d,w)->{
-                try{
-                    stopOffline();JoyControls.instance.showOverlay();
-                    startForegroundService(new Intent(this,BuddyListenService.class));
-                    handler.postDelayed(()->{if(!isDestroyed())moveTaskToBack(true);},500);
-                }catch(RuntimeException e){toast("Microphone service could not start. Review permissions.");}
-            }).setNegativeButton("Cancel",null).show();
+            .setMessage("Offline first. If Tamil is unavailable, Buddy tries English India and US. Optional system speech fallback may send microphone audio to the selected speech provider over the internet. It is never enabled automatically. The microphone notification stays visible.")
+            .setPositiveButton("Offline only",(d,w)->startHandsFreeService(false))
+            .setNeutralButton("Allow online fallback",(d,w)->startHandsFreeService(true))
+            .setNegativeButton("Cancel",null).show();
+    }
+    private void startHandsFreeService(boolean network){
+        try{
+            stopOffline();JoyControls.instance.showOverlay();
+            startForegroundService(new Intent(this,BuddyListenService.class).putExtra("allowNetworkSpeech",network));
+            handler.postDelayed(()->{if(!isDestroyed())moveTaskToBack(true);},850);
+        }catch(RuntimeException e){toast("Microphone service could not start. Review permissions.");}
     }
     private void listen(){
         if(voiceActive){toast("Already listening. Finish your command.");return;}
