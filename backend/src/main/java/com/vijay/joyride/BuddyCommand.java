@@ -52,6 +52,8 @@ final class BuddyCommand {
         if(lower.equals("scroll up")||lower.equals("மேலே ஸ்க்ரோல் பண்ணு")||lower.equals("மேலே போ"))return new BuddyCommand(Kind.UI_SCROLL_UP,"");
         if(lower.equals("go back")||lower.equals("back")||lower.equals("பின்னாடி போ"))return new BuddyCommand(Kind.UI_BACK,"");
         if(lower.equals("go home")||lower.equals("home screen")||lower.equals("ஹோம் போ"))return new BuddyCommand(Kind.UI_HOME,"");
+        Matcher searchFirst=Pattern.compile("^search\\s+(google|youtube)\\s+(?:for\\s+)?(.{1,300})$",Pattern.CASE_INSENSITIVE|Pattern.DOTALL).matcher(text);
+        if(searchFirst.matches())return new BuddyCommand(searchFirst.group(1).equalsIgnoreCase("youtube")?Kind.YOUTUBE_SEARCH:Kind.GOOGLE_SEARCH,searchFirst.group(2).trim());
         Matcher google=Pattern.compile("^(?:google|கூகுள்|கூகிள்)\\s+(?:search|தேடு)(?:\\s*[:：]\\s*|\\s+)(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(google.matches()&&google.group(1).trim().length()<=300)return new BuddyCommand(Kind.GOOGLE_SEARCH,google.group(1).trim());
         Matcher yt=Pattern.compile("^(?:youtube|யூடியூப்)\\s+(?:search|play|பாட்டு|தேடு)(?:\\s*[:：]\\s*|\\s+)(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
@@ -69,3 +71,4 @@ final class BuddyCommand {
         return new BuddyCommand(Kind.CHAT,text);
     }
 }
+

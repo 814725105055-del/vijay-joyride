@@ -40,25 +40,48 @@ public final class JoyControls extends AccessibilityService {
     boolean voiceScreenAllowed(){return voiceAllowed()&&!blocked(rootPackage())&&!passwordVisible();}
     boolean voiceBusy(){return paused||executing||capturing||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
     void voiceStatus(boolean ok,String message){
-        voiceQuietUntil=SystemClock.elapsedRealtime()+1200;
+        voiceQuietUntil=SystemClock.elapsedRealtime()+350;
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
         if(BuddyListenService.instance!=null)BuddyListenService.instance.status(message);else toast(message);
         speakStatus(message);
     }
+    boolean runScheduled(String name,String body){
+        if(voiceBusy()||!voiceAllowed()||AppSafety.sensitiveText(name)||AppSafety.sensitiveText(body))return false;
+        whatsapp.start(name,body);return true;
+    }
     void voiceCommand(String raw){
         if(!voiceAllowed()||paused||(whatsapp.active()||instagram.active()))return;
         if(AppSafety.sensitiveText(raw)||PaymentDraft.looksLikePayment(raw)){voiceStatus(false,"Banking and payments are excluded.");return;}
-        String[] read=VoiceMessage.read(raw);
+        if(raw.equalsIgnoreCase("cancel scheduled message")){ScheduledMessageReceiver.cancel(this);voiceStatus(true,"Scheduled message cancelled.");return;}
+        if(raw.toLowerCase(java.util.Locale.ROOT).startsWith("schedule ")){
+            ScheduledCommand scheduled=ScheduledCommand.parse(raw,java.time.ZonedDateTime.now());
+            if(scheduled==null){voiceStatus(false,"Say schedule WhatsApp message to NAME saying TEXT at 18:30 tomorrow. Use a future time.");return;}
+            boolean ok=ScheduledMessageReceiver.schedule(this,scheduled);
+            voiceStatus(ok,ok?"Scheduled one message for "+java.time.Instant.ofEpochMilli(scheduled.when).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()+". Timing may be delayed. This replaces the previous schedule.":"Notification permission or scheduling unavailable.");return;
+        }
+        RequestedRead read=RequestedRead.parse(raw);
         if(read!=null){
             if(BuddyNotifications.instance==null){voiceStatus(false,"Vijay, enable Notification access in Buddy Settings.");return;}
-            String msg=BuddyNotifications.instance.latest(read[0],read[1]);
+            String msg=BuddyNotifications.instance.answer(read);
             if(msg==null)voiceStatus(false,"No matching active message notification. Open the chat manually.");else {react(BuddyFaceView.Mood.HAPPY,"Reading requested message",1500);toast(msg);speakStatus(msg);}return;
         }
+        java.util.regex.Matcher follow=java.util.regex.Pattern.compile("^(?:follow instagram|instagram follow)\\s+@?([a-zA-Z0-9._]{1,30})$",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
+        if(follow.matches()){instagram.follow(follow.group(1));return;}
         java.util.regex.Matcher ig=java.util.regex.Pattern.compile("^(?:send instagram message to|instagram message)\\s+@?([a-zA-Z0-9._]{1,30})\\s+(?:saying|:)\\s+(.{1,500})$",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
-        if(ig.matches()){instagram.start(ig.group(1),ig.group(2));return;}
+        if(ig.matches()){instagram.start(ig.group(1),Tanglish.convert(ig.group(2)));return;}
         String[] named=VoiceMessage.send(raw);
-        if(named!=null){whatsapp.start(named[0],named[1]);return;}
+        if(named!=null){whatsapp.start(named[0],Tanglish.convert(named[1]));return;}
         BuddyCommand cmd=BuddyCommand.parse(raw);
+        if(cmd.kind==BuddyCommand.Kind.GOOGLE_SEARCH||cmd.kind==BuddyCommand.Kind.YOUTUBE_SEARCH){
+            boolean yt=cmd.kind==BuddyCommand.Kind.YOUTUBE_SEARCH;
+            String pkg=yt?"com.google.android.youtube":"com.google.android.googlequicksearchbox";
+            if(SafetyGate.blockedApp(this,pkg,yt?"YouTube":"Google")){voiceStatus(false,"Search app unavailable.");return;}
+            Intent search=yt?new Intent(Intent.ACTION_VIEW,new android.net.Uri.Builder().scheme("https").authority("www.youtube.com").path("/results").appendQueryParameter("search_query",cmd.value).build()):
+                new Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY,cmd.value);
+            try{startActivity(search.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));react(BuddyFaceView.Mood.HAPPY,"Search opened",1000);}
+            catch(RuntimeException e){voiceStatus(false,"Search unavailable on this phone.");}
+            return;
+        }
         if(cmd.kind==BuddyCommand.Kind.OPEN_WHATSAPP||cmd.kind==BuddyCommand.Kind.OPEN_APP){
             String app=cmd.kind==BuddyCommand.Kind.OPEN_WHATSAPP?"WhatsApp":cmd.value;
             if(AppSafety.financial("",app)){voiceStatus(false,"Banking apps are excluded.");return;}
@@ -83,7 +106,7 @@ public final class JoyControls extends AccessibilityService {
             AccessibilityNodeInfo n=findTarget(action);
             if(n==null||!voiceScreenAllowed()||!action.pkg.equals(rootPackage())){voiceStatus(false,"No unique visible control. Try a more specific command.");return;}
             boolean ok;
-            if(kind.equals("type")){Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,cmd.value);ok=n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);}
+            if(kind.equals("type")){Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,Tanglish.convert(cmd.value));ok=n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);}
             else ok=n.performAction(kind.equals("click")?AccessibilityNodeInfo.ACTION_CLICK:kind.equals("scroll_up")?AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD:AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
             voiceStatus(ok,ok?"Done.":"Control did not accept action.");return;
         }
