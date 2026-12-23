@@ -55,6 +55,7 @@ public final class BuddyListenService extends Service {
     private boolean locked(){KeyguardManager k=getSystemService(KeyguardManager.class);return k!=null&&k.isDeviceLocked();}
     private void listen(){
         if(stopped||manual||listening)return;
+        if(Build.VERSION.SDK_INT<31){stopSelf();return;}
         if(locked()||JoyControls.instance==null||JoyControls.instance.voiceBusy()){
             armedUntil=0;h.postDelayed(this::listen,500);return;
         }

@@ -28,6 +28,7 @@ public final class JoyControls extends AccessibilityService {
     private boolean paused;
     private android.speech.tts.TextToSpeech statusTts;
     private boolean statusReady;
+    private String pendingSpeech;
     private final WhatsAppFlow whatsapp=new WhatsAppFlow(this);
     private final InstagramFlow instagram=new InstagramFlow(this);
     private long voiceQuietUntil;
@@ -51,7 +52,7 @@ public final class JoyControls extends AccessibilityService {
         if(read!=null){
             if(BuddyNotifications.instance==null){voiceStatus(false,"Vijay, enable Notification access in Buddy Settings.");return;}
             String msg=BuddyNotifications.instance.latest(read[0],read[1]);
-            if(msg==null)voiceStatus(false,"No matching active message notification. Open the chat manually.");else {voiceStatus(true,"Reading requested message.");speakStatus(msg);}return;
+            if(msg==null)voiceStatus(false,"No matching active message notification. Open the chat manually.");else {react(BuddyFaceView.Mood.HAPPY,"Reading requested message",1500);toast(msg);speakStatus(msg);}return;
         }
         java.util.regex.Matcher ig=java.util.regex.Pattern.compile("^(?:send instagram message to|instagram message)\\s+@?([a-zA-Z0-9._]{1,30})\\s+(?:saying|:)\\s+(.{1,500})$",java.util.regex.Pattern.CASE_INSENSITIVE).matcher(raw);
         if(ig.matches()){instagram.start(ig.group(1),ig.group(2));return;}
@@ -343,15 +344,17 @@ public final class JoyControls extends AccessibilityService {
     private void speakStatus(String message){
         android.content.SharedPreferences prefs=getSharedPreferences("buddy_setup",MODE_PRIVATE);
         if(!prefs.getBoolean("sound",true))return;
+        pendingSpeech=message;
         if(statusTts==null){
             statusTts=new android.speech.tts.TextToSpeech(this,result->{
                 statusReady=result==android.speech.tts.TextToSpeech.SUCCESS;
-                if(statusReady&&instance==this&&prefs.getBoolean("sound",true))speakStatus(message);
+                if(statusReady&&instance==this&&pendingSpeech!=null&&prefs.getBoolean("sound",true))speakStatus(pendingSpeech);
             });
             return;
         }
-        if(statusReady&&VoiceFeedback.prepare(this,statusTts,prefs.getInt("language",0),prefs.getBoolean("offline",false)))
-            statusTts.speak(message,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"buddy-action");
+        if(statusReady&&VoiceFeedback.prepare(this,statusTts,prefs.getInt("language",0),true)){
+            pendingSpeech=null;statusTts.speak(message,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"buddy-action");
+        }
     }
     private void executeApproved() {
         if(executing)return;
