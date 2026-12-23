@@ -32,25 +32,39 @@ public final class JoyControls extends AccessibilityService {
     private final WhatsAppFlow whatsapp=new WhatsAppFlow(this);
     private final InstagramFlow instagram=new InstagramFlow(this);
     private long voiceQuietUntil;
+    private boolean checkingLaunch;
+    private long launchSequence;
     boolean voiceAllowed(){
         android.app.KeyguardManager kg=getSystemService(android.app.KeyguardManager.class);
         String pkg=rootPackage();
         return (kg==null||!kg.isDeviceLocked())&&!AppSafety.financial(pkg,packageLabel(pkg));
     }
     boolean voiceScreenAllowed(){return voiceAllowed()&&!blocked(rootPackage())&&!passwordVisible();}
-    boolean voiceBusy(){return paused||executing||capturing||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
+    boolean voiceBusy(){return paused||executing||capturing||checkingLaunch||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
     void voiceStatus(boolean ok,String message){
         voiceQuietUntil=SystemClock.elapsedRealtime()+350;
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
         if(BuddyListenService.instance!=null)BuddyListenService.instance.status(message);else toast(message);
-        speakStatus(message);
+        speakStatus("Mapla, "+message);
+    }
+    private void verifyLaunch(String pkg,String label,boolean login){
+        checkingLaunch=true;long seq=++launchSequence;
+        verifyLaunchPoll(seq,pkg,label,login,SystemClock.elapsedRealtime()+3500);
+    }
+    private void verifyLaunchPoll(long seq,String pkg,String label,boolean login,long deadline){
+        if(seq!=launchSequence)return;
+        if(!voiceAllowed()||paused){checkingLaunch=false;voiceStatus(false,"App launch interrupted or protected.");return;}
+        if(pkg.equals(rootPackage())){checkingLaunch=false;voiceStatus(true,login?"Opened "+label+". If sign-in is needed, use the app or password manager yourself; tell me when you are ready.":"Opened "+label+".");return;}
+        if(SystemClock.elapsedRealtime()>deadline){checkingLaunch=false;voiceStatus(false,"Launch requested but "+label+" is not verified on screen. Please check.");return;}
+        handler.postDelayed(()->verifyLaunchPoll(seq,pkg,label,login,deadline),150);
     }
     boolean runScheduled(String name,String body){
         if(voiceBusy()||!voiceAllowed()||AppSafety.sensitiveText(name)||AppSafety.sensitiveText(body))return false;
         whatsapp.start(name,body);return true;
     }
     void voiceCommand(String raw){
-        if(!voiceAllowed()||paused||(whatsapp.active()||instagram.active()))return;
+        if(!voiceAllowed()||paused||checkingLaunch||(whatsapp.active()||instagram.active()))return;
+        raw=GeneralVoice.clean(raw);
         if(AppSafety.sensitiveText(raw)||PaymentDraft.looksLikePayment(raw)){voiceStatus(false,"Banking and payments are excluded.");return;}
         if(raw.equalsIgnoreCase("cancel scheduled message")){ScheduledMessageReceiver.cancel(this);voiceStatus(true,"Scheduled message cancelled.");return;}
         if(raw.toLowerCase(java.util.Locale.ROOT).startsWith("schedule ")){
@@ -58,6 +72,17 @@ public final class JoyControls extends AccessibilityService {
             if(scheduled==null){voiceStatus(false,"Say schedule WhatsApp message to NAME saying TEXT at 18:30 tomorrow. Use a future time.");return;}
             boolean ok=ScheduledMessageReceiver.schedule(this,scheduled);
             voiceStatus(ok,ok?"Scheduled one message for "+java.time.Instant.ofEpochMilli(scheduled.when).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()+". Timing may be delayed. This replaces the previous schedule.":"Notification permission or scheduling unavailable.");return;
+        }
+        String[] link=GeneralVoice.link(raw);
+        if(link!=null){if(link[0].equals("instagram"))instagram.start(link[1],link[2]);else whatsapp.start(link[1],link[2]);return;}
+        String igSearch=GeneralVoice.instagramSearch(raw);
+        if(igSearch!=null){instagram.openProfile(igSearch);return;}
+        String login=GeneralVoice.login(raw);
+        if(login!=null){
+            if(AppSafety.financial("",login)){voiceStatus(false,"Banking apps excluded.");return;}
+            List<AppLauncher.Entry> apps=AppLauncher.find(this,login);
+            if(apps.size()==1&&AppLauncher.open(this,apps.get(0))){verifyLaunch(apps.get(0).packageName,apps.get(0).label,true);return;}
+            voiceStatus(false,"Could not find one exact login app.");return;
         }
         RequestedRead read=RequestedRead.parse(raw);
         if(read!=null){
@@ -78,7 +103,7 @@ public final class JoyControls extends AccessibilityService {
             if(SafetyGate.blockedApp(this,pkg,yt?"YouTube":"Google")){voiceStatus(false,"Search app unavailable.");return;}
             Intent search=yt?new Intent(Intent.ACTION_VIEW,new android.net.Uri.Builder().scheme("https").authority("www.youtube.com").path("/results").appendQueryParameter("search_query",cmd.value).build()):
                 new Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY,cmd.value);
-            try{startActivity(search.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));react(BuddyFaceView.Mood.HAPPY,"Search opened",1000);}
+            try{startActivity(search.setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));verifyLaunch(pkg,yt?"YouTube search app":"Google search app",false);}
             catch(RuntimeException e){voiceStatus(false,"Search unavailable on this phone.");}
             return;
         }
@@ -89,18 +114,18 @@ public final class JoyControls extends AccessibilityService {
                 for(String pkg:new String[]{"com.whatsapp","com.whatsapp.w4b"}){
                     Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);
                     if(launch!=null&&!SafetyGate.blockedApp(this,pkg,"WhatsApp")){
-                        try{startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));react(BuddyFaceView.Mood.HAPPY,"Opening WhatsApp",1000);return;}catch(RuntimeException ignored){}
+                        try{startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));verifyLaunch(pkg,"WhatsApp",false);return;}catch(RuntimeException ignored){}
                     }
                 }
             }else{
                 List<AppLauncher.Entry> matches=AppLauncher.find(this,app);
-                if(matches.size()==1&&AppLauncher.open(this,matches.get(0))){react(BuddyFaceView.Mood.HAPPY,"Opening "+app,1000);return;}
+                if(matches.size()==1&&AppLauncher.open(this,matches.get(0))){verifyLaunch(matches.get(0).packageName,matches.get(0).label,false);return;}
             }
             voiceStatus(false,"App unavailable or ambiguous: "+app);return;
         }
         String kind=switch(cmd.kind){case UI_TYPE->"type";case UI_CLICK->"click";case UI_SCROLL_DOWN->"scroll_down";case UI_SCROLL_UP->"scroll_up";case UI_HOME->"home";case UI_BACK->"back";default->"";};
         if(!kind.isEmpty()){
-            if(!voiceScreenAllowed()){voiceStatus(false,"Protected screen or unavailable controls.");return;}
+            if(!voiceScreenAllowed()){voiceStatus(false,"Protected screen or unavailable controls. If password, OTP or fingerprint is requested, complete it manually and tell me to continue.");return;}
             if(kind.equals("home")||kind.equals("back")){boolean ok=performGlobalAction(kind.equals("home")?GLOBAL_ACTION_HOME:GLOBAL_ACTION_BACK);voiceStatus(ok,ok?"Done.":"Navigation unavailable.");return;}
             Session.Action action=new Session.Action(kind,kind.equals("click")?cmd.value:"",kind.equals("type")?cmd.value:"",rootPackage());
             AccessibilityNodeInfo n=findTarget(action);
