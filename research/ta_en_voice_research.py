@@ -78,7 +78,7 @@ def features():
         ("chars", HashingVectorizer(analyzer="char", ngram_range=(2, 4),
                                     n_features=4096, alternate_sign=False)),
         ("words", HashingVectorizer(analyzer="word", ngram_range=(1, 2),
-                                    token_pattern=r"(?u)\\S+", n_features=4096,
+                                    token_pattern=r"(?u)\S+", n_features=4096,
                                     alternate_sign=False)),
     ])
 
@@ -112,7 +112,7 @@ def main():
         "note": "Synthetic text only. No voice or semantic translation model trained. Not phone speed or real-world accuracy. Never used for device actions."
     }
     path = pathlib.Path(__file__).parent
-    (path / "ta_en_voice_metrics.json").write_text(json.dumps(out, ensure_ascii=False, indent=2)+"\\n", encoding="utf-8")
+    (path / "ta_en_voice_metrics.json").write_text(json.dumps(out, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
     # Portable research weights; not loaded in the app. Quantization tested offline.
     co = m.coef_
     scales = np.maximum(np.max(np.abs(co),axis=1), 1e-12)/127
@@ -120,8 +120,8 @@ def main():
     qpred = m.classes_[(x @ (q.astype(float)*scales[:,None]).T + m.intercept_).argmax(axis=1)]
     out["quantized_accuracy"] = float((qpred == truth).mean())
     out["quantized_coefficient_bytes"] = int(q.nbytes)
-    (path / "ta_en_voice_metrics.json").write_text(json.dumps(out, ensure_ascii=False, indent=2)+"\\n", encoding="utf-8")
-    (path / "ta_en_voice_weights.json").write_text(json.dumps({"classes":m.classes_.tolist(),"features_per_block":4096,"scales":scales.tolist(),"intercepts":m.intercept_.tolist(),"int8":q.tolist()}, separators=(",",":"))+"\\n")
+    (path / "ta_en_voice_metrics.json").write_text(json.dumps(out, ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+    (path / "ta_en_voice_weights.json").write_text(json.dumps({"classes":m.classes_.tolist(),"features_per_block":4096,"scales":scales.tolist(),"intercepts":m.intercept_.tolist(),"int8":q.tolist()}, separators=(",",":"))+"\n")
     print(json.dumps({k:v for k,v in out.items() if k not in ("errors","classification_report")},indent=2))
 if __name__ == "__main__":
     main()
