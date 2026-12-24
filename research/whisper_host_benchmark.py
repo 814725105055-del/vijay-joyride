@@ -16,6 +16,7 @@ import unicodedata
 import wave
 
 PINNED = {
+ "small.pt":"9ecf779972d90ba49c06d968637d720dd632c55bbf19d441fb42bf17a411e794",
  "tiny.pt":"65147644a518d12f04e32d6f3b26facc3f8dd46e5390956a9424a650c0ce22b9",
  "base.pt":"ed3a0b6b1c0edf879ad9b11b1af5a0e6ab5db9205f891f668f8b0e6c6326e34e",
  "tiny.ggml.f16":"a38bcb31dcd68cf7d9a630e2148ccf0656f95ac87c5bcbc4064a689f383b2059",
