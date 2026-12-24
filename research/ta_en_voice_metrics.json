@@ -2,126 +2,138 @@
   "training_rows": 376,
   "unique_training_rows": 376,
   "held_out_rows": 44,
-  "training_seconds_host": 10.7691,
-  "accuracy": 0.7272727272727273,
+  "training_seconds_host": 0.14,
+  "accuracy": 0.6818181818181818,
   "threshold": 0.85,
-  "suggestions": 7,
-  "suggestion_accuracy": 0.8571428571428571,
-  "high_confidence_other_as_mode": 1,
+  "suggestions": 8,
+  "suggestion_accuracy": 0.75,
+  "high_confidence_other_as_mode": 2,
   "classification_report": {
     "english_translation": {
-      "precision": 0.6666666666666666,
-      "recall": 1.0,
-      "f1-score": 0.8,
+      "precision": 0.6923076923076923,
+      "recall": 0.9,
+      "f1-score": 0.782608695652174,
       "support": 10.0
     },
     "other": {
-      "precision": 1.0,
+      "precision": 0.8571428571428571,
       "recall": 0.42857142857142855,
-      "f1-score": 0.6,
+      "f1-score": 0.5714285714285714,
       "support": 14.0
     },
     "romanized_tamil": {
-      "precision": 0.7777777777777778,
-      "recall": 0.7,
-      "f1-score": 0.7368421052631579,
+      "precision": 0.6666666666666666,
+      "recall": 0.6,
+      "f1-score": 0.631578947368421,
       "support": 10.0
     },
     "tamil_script": {
-      "precision": 0.6428571428571429,
+      "precision": 0.6,
       "recall": 0.9,
-      "f1-score": 0.75,
+      "f1-score": 0.72,
       "support": 10.0
     },
-    "accuracy": 0.7272727272727273,
+    "accuracy": 0.6818181818181818,
     "macro avg": {
-      "precision": 0.7718253968253967,
-      "recall": 0.7571428571428571,
-      "f1-score": 0.7217105263157895,
+      "precision": 0.704029304029304,
+      "recall": 0.7071428571428571,
+      "f1-score": 0.6764040536122916,
       "support": 44.0
     },
     "weighted avg": {
-      "precision": 0.7925685425685426,
-      "recall": 0.7272727272727273,
-      "f1-score": 0.7106459330143541,
+      "precision": 0.717948717948718,
+      "recall": 0.6818181818181818,
+      "f1-score": 0.6668608279592261,
       "support": 44.0
     }
   },
   "errors": [
     {
+      "text": "ஆங்கில மொழிபெயர்ப்பு வேண்டும் நான் வரவில்லை",
+      "expected": "english_translation",
+      "prediction": "romanized_tamil",
+      "confidence": 0.512
+    },
+    {
       "text": "tamil font la podu சாப்பிட்டாயா",
       "expected": "tamil_script",
       "prediction": "romanized_tamil",
-      "confidence": 0.489
+      "confidence": 0.557
     },
     {
       "text": "meaning change செய்யாமல் english எழுத்தில் என் புத்தகம்",
       "expected": "romanized_tamil",
       "prediction": "english_translation",
-      "confidence": 0.737
+      "confidence": 0.824
     },
     {
-      "text": "தமிழ் சத்தத்தை ஆங்கில எழுத்தால் நான் வரவில்லை",
+      "text": "transliteration only நாளை விடுமுறை",
       "expected": "romanized_tamil",
-      "prediction": "english_translation",
-      "confidence": 0.419
+      "prediction": "other",
+      "confidence": 0.487
     },
     {
       "text": "ரோமன் எழுத்துகளில் தமிழ் கடை மூடியுள்ளது",
       "expected": "romanized_tamil",
       "prediction": "tamil_script",
-      "confidence": 0.685
+      "confidence": 0.625
+    },
+    {
+      "text": "roman tamil text please அவன் வந்தான்",
+      "expected": "romanized_tamil",
+      "prediction": "tamil_script",
+      "confidence": 0.392
     },
     {
       "text": "do not transliterate tamil",
       "expected": "other",
       "prediction": "romanized_tamil",
-      "confidence": 0.769
+      "confidence": 0.796
     },
     {
       "text": "எதையும் டைப் செய்யாதே",
       "expected": "other",
       "prediction": "tamil_script",
-      "confidence": 0.609
+      "confidence": 0.541
     },
     {
       "text": "english songs search",
       "expected": "other",
       "prediction": "english_translation",
-      "confidence": 0.754
+      "confidence": 0.831
     },
     {
       "text": "open tamil keyboard settings",
       "expected": "other",
       "prediction": "tamil_script",
-      "confidence": 0.514
+      "confidence": 0.453
     },
     {
       "text": "english typing is disabled",
       "expected": "other",
       "prediction": "english_translation",
-      "confidence": 0.724
+      "confidence": 0.809
     },
     {
       "text": "cancel english translation",
       "expected": "other",
       "prediction": "english_translation",
-      "confidence": 0.887
+      "confidence": 0.95
     },
     {
       "text": "do not write in tamil script",
       "expected": "other",
       "prediction": "tamil_script",
-      "confidence": 0.733
+      "confidence": 0.897
     },
     {
       "text": "tamil class is today",
       "expected": "other",
       "prediction": "tamil_script",
-      "confidence": 0.625
+      "confidence": 0.552
     }
   ],
   "note": "Synthetic text only. No voice or semantic translation model trained. Not phone speed or real-world accuracy. Never used for device actions.",
-  "quantized_accuracy": 0.7272727272727273,
+  "quantized_accuracy": 0.6818181818181818,
   "quantized_coefficient_bytes": 32768
-}\n
+}
