@@ -1,0 +1,24 @@
+name: Buddy voice research checks
+"on":
+  push:
+    branches: [research/buddy-ta-en-voice]
+    paths: ["research/**", ".github/workflows/research-voice.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  research-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check syntax and aggregate-only benchmark logic
+        run: |
+          python -m py_compile research/prepare_fleurs_eval.py research/whisper_host_benchmark.py research/whisper_ta_en_benchmark.py research/ta_en_voice_research.py
+          python research/test_whisper_host_benchmark.py
+      - name: No model weights, audio or runtime installation in CI
+        run: |
+          git ls-files research | python -c 'import sys; paths=sys.stdin.read().splitlines(); assert not any(p.lower().endswith((".pt",".bin",".wav",".mp3",".tar.gz",".so")) for p in paths)'
