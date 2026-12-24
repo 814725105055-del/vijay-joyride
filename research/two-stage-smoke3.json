@@ -1,0 +1,35 @@
+{
+  "samples": 3,
+  "audio_seconds": 27.06,
+  "manifest_sha256": "a8b40d3598f8d5b399a1d8ffd775da4b8f5450cb7ac1ee9ea431a73c5b966a3c",
+  "threads": 4,
+  "asr_load_seconds": 3.966690741999855,
+  "mt_load_seconds": 3.224395604000165,
+  "asr_total_seconds": 31.16256854800008,
+  "mt_total_seconds": 2.501786528999901,
+  "cascade_median_seconds": 11.264547093999909,
+  "cascade_max_seconds": 14.303182251999942,
+  "peak_rss_kib": 2869884,
+  "empty_cascade_outputs": 0,
+  "metrics": {
+    "asr": {
+      "edits": 234,
+      "reference_units": 386,
+      "exact": 0,
+      "edit_rate": 0.6062
+    },
+    "cascade": {
+      "edits": 61,
+      "reference_units": 71,
+      "exact": 0,
+      "edit_rate": 0.8592
+    },
+    "oracle_mt": {
+      "edits": 45,
+      "reference_units": 71,
+      "exact": 0,
+      "edit_rate": 0.6338
+    }
+  },
+  "note": "CPU host, public read speech; oracle is clean Tamil reference text, not end-to-end. Word/codepoint edits, not semantic accuracy. No Android integration."
+}
