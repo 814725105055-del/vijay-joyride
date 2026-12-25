@@ -461,7 +461,8 @@ public final class JoyControls extends AccessibilityService {
         });
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
-        if(e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName()==null)return;
+        if(e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
+        if(e.getPackageName()==null){++windowSequence;enterProtectedWindow();return;}
         String pkg=e.getPackageName().toString();
         long sequence=++windowSequence;
         if(protectedPackage(pkg)){

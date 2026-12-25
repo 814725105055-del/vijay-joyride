@@ -67,6 +67,9 @@ jobs:
             adb install -r tests/fixtures/build/outputs/apk/notebookextra/debug/fixtures-notebookextra-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/protectedwindow/debug/fixtures-protectedwindow-debug.apk
             adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            # Disposable emulator only: grant the app's existing manifest permissions for the synthetic lifecycle test.
+            adb shell pm grant com.vijay.joyride android.permission.RECORD_AUDIO
+            adb shell pm grant com.vijay.joyride android.permission.POST_NOTIFICATIONS
             adb shell am instrument -w -r com.vijay.joyride.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
             grep -F 'SYNTHETIC REGRESSIONS PASSED:' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt

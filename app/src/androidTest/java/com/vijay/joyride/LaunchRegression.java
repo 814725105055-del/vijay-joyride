@@ -3,6 +3,8 @@ package com.vijay.joyride;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Intent;
+import android.content.Context;
+import android.speech.*;
 import android.os.*;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -17,6 +19,31 @@ public final class LaunchRegression extends Instrumentation {
     private static final String NOTE="org.buddy.fixture.notebook", EXTRA="org.buddy.fixture.notebookextra", BANK="org.buddy.fixture.protectedwindow";
     private int passed;
     private UiAutomation ui;
+    // Test-only silent adapter, not an ASR model and never a microphone capture.
+    private final FakeEngines fake=new FakeEngines();
+    private static final class FakeEngines implements BuddyListenService.EngineFactory {
+        boolean active; int starts,cancels,destroys;
+        RecognitionListener listener;
+        public boolean offlineAvailable(Context c){return true;}
+        public boolean systemAvailable(Context c){return false;}
+        public BuddyListenService.Engine create(Context c,boolean offline){
+            if(!offline)throw new AssertionError("Unexpected network fallback");
+            return new BuddyListenService.Engine(){
+                public void setRecognitionListener(RecognitionListener l){listener=l;}
+                public void startListening(Intent request){starts++;active=true;listener.onReadyForSpeech(new Bundle());}
+                public void cancel(){cancels++;active=false;}
+                public void destroy(){destroys++;active=false;}
+            };
+        }
+        void finalText(String text){
+            if(!active||listener==null)throw new AssertionError("synthetic recognizer not ready");
+            active=false;deliver(listener,text);
+        }
+        static void deliver(RecognitionListener target,String text){
+            Bundle b=new Bundle();b.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION,new ArrayList<>(Collections.singletonList(text)));
+            target.onResults(b);
+        }
+    }
     @Override public void onCreate(Bundle args){super.onCreate(args);start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
@@ -55,15 +82,46 @@ public final class LaunchRegression extends Instrumentation {
         View v=(View)f.get(c);return v!=null&&v.isShown();
     }
     private void inject(String transcript)throws Exception{
-        String cmd=WakeCommand.extract(transcript,false);
-        if(cmd==null)throw new AssertionError("no wake");
-        main(()->{JoyControls.instance.launchFromTranscript(cmd);return null;});
+        waitFor("synthetic recognizer ready",()->fake.active);
+        main(()->{fake.finalText(transcript);return null;});
+    }
+    private String faceDescription()throws Exception{
+        Field f=JoyControls.class.getDeclaredField("overlay");f.setAccessible(true);
+        View v=(View)f.get(JoyControls.instance);
+        return v==null?"":String.valueOf(v.getContentDescription());
+    }
+    private void clickText(String exact)throws Exception{
+        long end=SystemClock.elapsedRealtime()+12000;
+        while(SystemClock.elapsedRealtime()<end){
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            if(root!=null)for(AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(exact)){
+                if(!exact.equalsIgnoreCase(String.valueOf(node.getText())))continue;
+                AccessibilityNodeInfo target=node;
+                while(target!=null&&!target.isClickable())target=target.getParent();
+                if(target!=null&&target.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("Visible button not found: "+exact);
+    }
+    private void startListening(boolean first)throws Exception{
+        shell("am start -W -n com.vijay.joyride/.MainActivity");
+        clickText("Start Buddy");
+        if(first)clickText("Offline only");
+        waitFor("actual service and mock provider ready",()->BuddyListenService.instance!=null&&fake.active);
+        waitFor("Buddy moved to background",()->!getTargetContext().getPackageName().equals(foreground())&&!foreground().isEmpty());
+    }
+    private boolean statusSpeaking()throws Exception{
+        Field f=JoyControls.class.getDeclaredField("statusTts");f.setAccessible(true);
+        android.speech.tts.TextToSpeech speech=(android.speech.tts.TextToSpeech)f.get(JoyControls.instance);
+        return speech!=null&&speech.isSpeaking();
     }
     private void scenario()throws Exception{
         ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
         Intent intent=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivitySync(intent);
         waitFor("accessibility service connected",()->JoyControls.instance!=null);
+        main(()->{BuddyListenService.engines=fake;return null;});
         openFixture(EXTRA);
         waitFor("safe fixture and visible overlay",()->JoyControls.instance.voiceAllowed()&&visible());
         check("discovery exact preference",main(()->{
@@ -72,9 +130,19 @@ public final class LaunchRegression extends Instrumentation {
         }));
         check("shared partial label ambiguous",main(()->AppLauncher.find(JoyControls.instance,"Sample Note").size()==2));
         check("protected fixture cannot be resolved",main(()->AppLauncher.find(JoyControls.instance,"Sample Bank").isEmpty()));
-        inject("Buddy Sample Notebook open பண்ணு");
+        startListening(true);
+        check("single visible Start with offline setup enabled real service and synthetic recognizer; app backgrounded",true);
+        inject("open Sample Notebook");
+        Thread.sleep(500);
+        check("no-wake transcript cannot launch",main(()->EXTRA.equals(foreground())));
+        waitFor("mock ready for wake",()->fake.active);
+        long wakeAt=SystemClock.elapsedRealtime();
+        inject("Buddy");
+        waitFor("visible listening state",()->"Buddy listening".equals(faceDescription())&&visible());
+        Bundle latency=new Bundle();latency.putString("stream","FINAL TEXT to observed listening-state latency: "+(SystemClock.elapsedRealtime()-wakeAt)+" ms (synthetic, not acoustic)\n");sendStatus(0,latency);
+        inject("Sample Notebook open பண்ணு");
         waitFor("injected launch observed",()->NOTE.equals(foreground()));
-        check("injected transcript opened exact discovered package",true);
+        check("wake plus armed mixed-script followup opened exact discovered package",true);
         Thread.sleep(2500);
         inject("Buddy open Sample Notebook Extra");
         waitFor("second injected launch observed",()->EXTRA.equals(foreground()));
@@ -99,23 +167,65 @@ public final class LaunchRegression extends Instrumentation {
             return field!=null&&"Hi".equals(String.valueOf(field.getText()));
         });
         check("cooperating app actual field equals Hi",true);
+        waitFor("mock recognition active before protected switch",()->fake.active);
+        // Try a benign offline status utterance. Record whether actual TTS playback was available.
         main(()->{
+            Method say=JoyControls.class.getDeclaredMethod("speakStatus",String.class);say.setAccessible(true);
+            say.invoke(JoyControls.instance,"Synthetic status. ".repeat(40));
+            return null;
+        });
+        long speechDeadline=SystemClock.elapsedRealtime()+3000;
+        boolean wasSpeaking=false;
+        while(SystemClock.elapsedRealtime()<speechDeadline){
+            if(main(()->statusSpeaking())){wasSpeaking=true;break;}
+            Thread.sleep(80);
+        }
+        Bundle ttsResult=new Bundle();ttsResult.putString("stream","Synthetic TTS active before cutoff: "+wasSpeaking+"\n");sendStatus(0,ttsResult);
+        int cancelBefore=main(()->fake.cancels),destroyBefore=main(()->fake.destroys);
+        RecognitionListener stale=main(()->fake.listener);
+        String staleToken=main(()->{
             JoyControls c=JoyControls.instance;
             Session.packageName=EXTRA;Session.capturedAt=SystemClock.elapsedRealtime();
             c.arm(new Session.Action("type","","NO REPLAY",EXTRA));
-            return null;
+            Field pending=JoyControls.class.getDeclaredField("pendingSpeech");pending.setAccessible(true);pending.set(c,"Synthetic queued status");
+            return Session.requestVoice();
         });
         openFixture(BANK);
         waitFor("protected cutoff",()->!JoyControls.instance.voiceAllowed()&&!visible()&&Session.pending==null&&!Session.fresh());
         check("externally switched protected fixture: overlay hidden, queued approval and context cleared",true);
+        check("mock recognizer cancelled and destroyed, not listening",main(()->!fake.active&&fake.cancels>cancelBefore&&fake.destroys>destroyBefore));
+        if(wasSpeaking){
+            waitFor("active status TTS stopped",()->!statusSpeaking());
+            check("observed active synthetic status TTS stopped",true);
+        }
+        check("stale wake token invalidated and queued status speech cleared",main(()->{
+            Field pending=JoyControls.class.getDeclaredField("pendingSpeech");pending.setAccessible(true);
+            return !Session.consumeVoice(staleToken)&&pending.get(JoyControls.instance)==null;
+        }));
+        main(()->{FakeEngines.deliver(stale,"Buddy open Sample Notebook");return null;});
         openFixture(EXTRA);
         waitFor("safe recovery",()->JoyControls.instance.voiceAllowed()&&visible());
         Thread.sleep(1000);
+        waitFor("synthetic recognition resumes only on safe foreground",()->fake.active);
         check("no stale approval on safe exit",main(()->{
             AccessibilityNodeInfo r=JoyControls.instance.getRootInActiveWindow();
             AccessibilityNodeInfo field=r==null?null:r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             return Session.pending==null&&!Session.fresh()&&(field==null||!"NO REPLAY".equals(String.valueOf(field.getText())));
         }));
+        check("stale recognition callback did not replay app launch",main(()->EXTRA.equals(foreground())));
+        RecognitionListener afterStop=main(()->fake.listener);
+        inject("Buddy வேண்டாம்");
+        waitFor("spoken Tamil stop stops service",()->BuddyListenService.instance==null&&!fake.active);
+        check("Tamil spoken stop ended service and synthetic recognition",true);
+        main(()->{FakeEngines.deliver(afterStop,"Buddy open Sample Notebook");return null;});
+        Thread.sleep(500);
+        check("stale callback after stop cannot launch",main(()->EXTRA.equals(foreground())));
+        startListening(false);
+        check("explicit restart reused offline setup choice",true);
+        inject("Hey Buddy stop listening");
+        waitFor("English stop stops service",()->BuddyListenService.instance==null&&!fake.active);
+        check("English spoken stop ended service",true);
+        main(()->{BuddyListenService.engines=BuddyListenService.ANDROID_ENGINES;return null;});
     }
     @Override public void onStart(){
         Bundle result=new Bundle();

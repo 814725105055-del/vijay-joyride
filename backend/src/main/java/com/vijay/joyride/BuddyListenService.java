@@ -13,7 +13,34 @@ import java.util.ArrayList;
 public final class BuddyListenService extends Service {
     static BuddyListenService instance;
     private final Handler h=new Handler(Looper.getMainLooper());
-    private SpeechRecognizer recognizer;
+    // Process-local adapter: instrumentation can supply a silent synthetic recognizer.
+    // Production always starts with Android's actual on-device/system implementation.
+    interface Engine {
+        void setRecognitionListener(RecognitionListener listener);
+        void startListening(Intent request);
+        void cancel();
+        void destroy();
+    }
+    interface EngineFactory {
+        boolean offlineAvailable(Context context);
+        boolean systemAvailable(Context context);
+        Engine create(Context context,boolean offline);
+    }
+    static final EngineFactory ANDROID_ENGINES=new EngineFactory(){
+        public boolean offlineAvailable(Context c){return Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(c);}
+        public boolean systemAvailable(Context c){return SpeechRecognizer.isRecognitionAvailable(c);}
+        public Engine create(Context c,boolean offline){
+            final SpeechRecognizer actual=offline?SpeechRecognizer.createOnDeviceSpeechRecognizer(c):SpeechRecognizer.createSpeechRecognizer(c);
+            return new Engine(){
+                public void setRecognitionListener(RecognitionListener listener){actual.setRecognitionListener(listener);}
+                public void startListening(Intent request){actual.startListening(request);}
+                public void cancel(){actual.cancel();}
+                public void destroy(){actual.destroy();}
+            };
+        }
+    };
+    static EngineFactory engines=ANDROID_ENGINES;
+    private Engine recognizer;
     private boolean listening, manual, stopped;
     private long armedUntil;
     private int failures, generation;
@@ -88,8 +115,8 @@ public final class BuddyListenService extends Service {
             else registerReceiver(screenReceiver,screen);
             receiverRegistered=true;
         }
-        boolean offline=Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(this);
-        fallback=new SpeechFallback(BuddyLanguage.recognize(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0)),offline,networkAllowed,SpeechRecognizer.isRecognitionAvailable(this));
+        boolean offline=engines.offlineAvailable(this);
+        fallback=new SpeechFallback(BuddyLanguage.recognize(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0)),offline,networkAllowed,engines.systemAvailable(this));
         if(fallback.current()==null){terminal("No speech provider available. Open Buddy and choose online fallback, or install a language pack.");return START_NOT_STICKY;}
         h.post(this::listen);
         return START_NOT_STICKY;
@@ -140,8 +167,8 @@ public final class BuddyListenService extends Service {
         try{
             SpeechFallback.Mode mode=fallback.current();
             if(recognizer==null){
-                if(mode.offline()&&Build.VERSION.SDK_INT>=31)recognizer=SpeechRecognizer.createOnDeviceSpeechRecognizer(this);
-                else if(!mode.offline()&&networkAllowed)recognizer=SpeechRecognizer.createSpeechRecognizer(this);
+                if(mode.offline()&&Build.VERSION.SDK_INT>=31)recognizer=engines.create(this,true);
+                else if(!mode.offline()&&networkAllowed)recognizer=engines.create(this,false);
                 else {advance("Offline speech unavailable.");return;}
             }
             recognizer.setRecognitionListener(new RecognitionListener(){
