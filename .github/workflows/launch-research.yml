@@ -62,7 +62,7 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            python3 tests/emulator_b15.py
+            python3 tests/emulator_b15.py || touch legacy-smoke-failed
             adb install -r tests/fixtures/build/outputs/apk/notebook/debug/fixtures-notebook-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/notebookextra/debug/fixtures-notebookextra-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/protectedwindow/debug/fixtures-protectedwindow-debug.apk
@@ -73,6 +73,7 @@ jobs:
             adb shell am instrument -w -r com.vijay.joyride.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
             grep -F 'SYNTHETIC REGRESSIONS PASSED:' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
+            test ! -f legacy-smoke-failed
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4

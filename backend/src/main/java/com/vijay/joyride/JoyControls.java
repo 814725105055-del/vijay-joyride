@@ -167,6 +167,17 @@ public final class JoyControls extends AccessibilityService {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         protectedWindow=protectedPackage(rootPackage());
         showOverlay();
+        // Service connection can race the initial HOME window; rely on fresh package metadata.
+        probeInitialWindow(windowSequence,50);
+    }
+    private void probeInitialWindow(long sequence,int retries){
+        if(sequence!=windowSequence)return;
+        String active=rootPackage();
+        if(!protectedPackage(active)){
+            confirmSafeWindow(active,sequence,0);
+        }else if(retries>0){
+            handler.postDelayed(()->probeInitialWindow(sequence,retries-1),100);
+        }
     }
     /** Stop all work and invalidate asynchronous callbacks before any safe-window recovery. */
     void cancelVoiceWork(){
@@ -473,7 +484,7 @@ public final class JoyControls extends AccessibilityService {
             enterProtectedWindow();
         }
         // A previously blocked event must not be cleared on stale root or unknown app.
-        if(protectedWindow)confirmSafeWindow(pkg,sequence,10);
+        if(protectedWindow||pkg.equals(rootPackage()))confirmSafeWindow(pkg,sequence,50);
         else if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
     }
     private String packageLabel(String pkg){

@@ -122,6 +122,12 @@ for attempt in range(3):
     if candidate and (abs(candidate[0]-before[0])>30 or abs(candidate[1]-before[1])>30):
         after=candidate;break
     print("Retry cursor drag, frame:",candidate,flush=True)
+if after is None:
+    dump=adb("shell","dumpsys","window","windows")
+    print("Synthetic emulator focus:",*[l.strip() for l in dump.splitlines() if "mCurrentFocus" in l])
+    for block in re.split(r'(?=\n\s*Window #\d+ Window\{)',dump):
+        if block.splitlines() and "BuddyCursor" in block.splitlines()[0]:
+            print("Cursor flags:",*[l.strip() for l in block.splitlines() if any(k in l for k in ("mViewVisibility","mHasSurface","isVisible","mFrame","mSurfaceShown"))])
 assert after is not None,"Cursor did not move after 3 real drag attempts"
 assert abs(after[0]-before[0])>30 or abs(after[1]-before[1])>30
 print("PASS: cursor visibly moved:",before,"->",after)

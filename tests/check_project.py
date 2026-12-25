@@ -40,6 +40,10 @@ class ProjectChecks(unittest.TestCase):
             and intent.find("category") is not None
             and intent.find("category").attrib[NS+"name"]=="android.intent.category.LAUNCHER"
             for intent in queries.findall("intent")))
+        self.assertTrue(any(intent.find("action").attrib[NS+"name"]=="android.intent.action.MAIN"
+            and intent.find("category") is not None
+            and intent.find("category").attrib[NS+"name"]=="android.intent.category.HOME"
+            for intent in queries.findall("intent")))
         self.assertNotIn("android.permission.QUERY_ALL_PACKAGES", (ROOT/"app/src/main/AndroidManifest.xml").read_text())
 
     def test_privacy_minimization(self):
