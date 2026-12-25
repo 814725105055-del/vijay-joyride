@@ -30,7 +30,11 @@ public final class BuddyListenService extends Service {
         public boolean offlineAvailable(Context c){return Build.VERSION.SDK_INT>=31&&SpeechRecognizer.isOnDeviceRecognitionAvailable(c);}
         public boolean systemAvailable(Context c){return SpeechRecognizer.isRecognitionAvailable(c);}
         public Engine create(Context c,boolean offline){
-            final SpeechRecognizer actual=offline?SpeechRecognizer.createOnDeviceSpeechRecognizer(c):SpeechRecognizer.createSpeechRecognizer(c);
+            final SpeechRecognizer actual;
+            if(offline){
+                if(Build.VERSION.SDK_INT<31)throw new IllegalStateException("On-device speech needs Android 12 or newer");
+                actual=SpeechRecognizer.createOnDeviceSpeechRecognizer(c);
+            }else actual=SpeechRecognizer.createSpeechRecognizer(c);
             return new Engine(){
                 public void setRecognitionListener(RecognitionListener listener){actual.setRecognitionListener(listener);}
                 public void startListening(Intent request){actual.startListening(request);}
