@@ -120,7 +120,15 @@ public final class LaunchRegression extends Instrumentation {
         ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
         Intent intent=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         startActivitySync(intent);
-        waitFor("accessibility service connected",()->JoyControls.instance!=null);
+        // am instrument force-stops the target first; rebind only our existing service
+        // on this disposable emulator after the target process has restarted.
+        if(!main(()->JoyControls.instance!=null)){
+            shell("settings put secure accessibility_enabled 0");
+            shell("settings put secure enabled_accessibility_services ''");
+            shell("settings put secure enabled_accessibility_services com.vijay.joyride/.JoyControls");
+            shell("settings put secure accessibility_enabled 1");
+        }
+        waitFor("accessibility service connected after explicit emulator rebind",()->JoyControls.instance!=null);
         main(()->{BuddyListenService.engines=fake;return null;});
         openFixture(EXTRA);
         waitFor("safe fixture and visible overlay",()->JoyControls.instance.voiceAllowed()&&visible());
