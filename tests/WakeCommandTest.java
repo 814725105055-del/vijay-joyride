@@ -30,6 +30,11 @@ public class WakeCommandTest {
         eq(VoiceMessage.send("don't message Hari saying Hi")==null?"yes":"no","yes");
         eq(VoiceMessage.read("read message from Hari on Instagram")[1],"instagram");
         eq(VoiceMessage.read("ஹரி என்ன மெசேஜ் போட்டிருக்கான் பாரு")[0],"ஹரி");
+        String[] holdoutNegative={"Open Sample Notebook","my buddy open Sample Notebook","study buddy","Hey everybody","Buddyship","open YouTube now","படி திற","Hey study","goodbye buddy","please open settings","hey bud","not Buddy","Nobody open Gmail","Hey buddyish","hey","வணக்கம்","போன் திற","Buddying","hey somebody","hey buddyship"};
+        for(String s:holdoutNegative)eq(WakeCommand.extract(s,false),null);
+        String[] notLaunch={"Buddy call 1234567890","Buddy message Test Person saying Hi","Buddy type: Hi","Hey Buddy click: Send","Buddy email: Hi","Buddy scroll down","Buddy search Google for example","Buddy explain Android","Buddy is my friend","Buddy go home"};
+        for(String s:notLaunch){String cmd=WakeCommand.extract(s,false);if(cmd==null||WakeCommand.launchOnly(BuddyCommand.parse(cmd)))throw new AssertionError("unexpected hands-free launch: "+s);}
+        System.out.println("Synthetic holdout: 20/20 no-wake negatives, 10/10 non-launch commands refused by launch-only policy (text, not audio).");
         long start=System.nanoTime();for(int i=0;i<10000;i++){WakeCommand.extract("Hey Buddy open WhatsApp",false);BuddyCommand.parse("open WhatsApp");}
         System.out.printf("Wake/message, mixed-script launch, stop and negative transcript tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e10);
     }

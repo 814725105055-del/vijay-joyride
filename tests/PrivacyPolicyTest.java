@@ -9,7 +9,12 @@ public class PrivacyPolicyTest {
         for(String pkg:new String[]{"com.example.unknown","com.google.android.apps.docs","com.whatsapp.fake","com.google.android.gm",""})ok(!PrivacyPolicy.photoDestination(pkg));
         for(String label:new String[]{"Send","Share photo","forward message","Upload","அனுப்பு","Post"})ok(PrivacyPolicy.genericShareControl(label));
         for(String label:new String[]{"Search","Settings","Back","Sender","Open"})ok(!PrivacyPolicy.genericShareControl(label));
-        ok(WakeCommand.extract("Buddy send a message",false)==null);
+        // Bare Buddy is now an explicit wake prefix, but it grants no send permission.
+        ok(WakeCommand.extract("send a message",false)==null);
+        ok(WakeCommand.extract("Buddy send a message",false).equals("send a message"));
+        ok(!WakeCommand.launchOnly(BuddyCommand.parse(WakeCommand.extract("Buddy message Test Person saying Hi",false))));
+        ok(!WakeCommand.launchOnly(BuddyCommand.parse(WakeCommand.extract("Hey Buddy call 1234567890",false))));
+        ok(!WakeCommand.launchOnly(BuddyCommand.parse(WakeCommand.extract("Buddy type: Hi",false))));
         ok(WakeCommand.extract("Hey Buddy send a message",false).equals("send a message"));
         ok(WakeCommand.extract("ஹே படி வாட்ஸ்அப் போ",false)!=null);
         System.out.println(checks+" privacy and explicit wake tests passed");

@@ -10,6 +10,9 @@ final class WakeCommand {
         if(m.find())return s.substring(m.end()).trim();
         return armed?s:null;
     }
+    static boolean launchOnly(BuddyCommand command){
+        return command.kind==BuddyCommand.Kind.OPEN_APP||command.kind==BuddyCommand.Kind.OPEN_WHATSAPP||command.kind==BuddyCommand.Kind.GREET;
+    }
     static boolean stop(String command){
         if(command==null)return false;
         String s=command.trim().toLowerCase(Locale.ROOT).replaceAll("[?!.]+$","").trim();

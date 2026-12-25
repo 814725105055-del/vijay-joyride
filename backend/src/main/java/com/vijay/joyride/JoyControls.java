@@ -71,7 +71,7 @@ public final class JoyControls extends AccessibilityService {
         BuddyCommand parsed=BuddyCommand.parse(GeneralVoice.clean(cmd));
         if(AppSafety.sensitiveText(cmd)||PaymentDraft.looksLikePayment(cmd)){
             voiceStatus(false,"Banking and payments excluded.");
-        }else if(parsed.kind==BuddyCommand.Kind.OPEN_APP||parsed.kind==BuddyCommand.Kind.OPEN_WHATSAPP||parsed.kind==BuddyCommand.Kind.GREET){
+        }else if(WakeCommand.launchOnly(parsed)){
             voiceCommand(cmd);
         }else{
             voiceStatus(false,"Basic hands-free mode supports opening apps only.");
