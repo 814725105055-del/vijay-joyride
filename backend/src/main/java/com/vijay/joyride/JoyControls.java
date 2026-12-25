@@ -30,10 +30,15 @@ public final class JoyControls extends AccessibilityService {
     private long voiceQuietUntil;
     private boolean checkingLaunch;
     private long launchSequence;
+    // This latch is set from window events before touching any child nodes.
+    private boolean protectedWindow=true;
+    private long windowSequence;
+    private boolean protectedPackage(String pkg){
+        return pkg==null||pkg.isEmpty()||SafetyGate.blockedApp(this,pkg,"")||SafetyGate.browser(this,pkg);
+    }
     boolean voiceAllowed(){
         android.app.KeyguardManager kg=getSystemService(android.app.KeyguardManager.class);
-        String pkg=rootPackage();
-        return (kg==null||!kg.isDeviceLocked())&&!AppSafety.financial(pkg,packageLabel(pkg));
+        return !protectedWindow&&(kg==null||!kg.isDeviceLocked())&&!protectedPackage(rootPackage());
     }
     boolean speechAllowed(){return voiceAllowed()&&!passwordVisible();}
     boolean voiceScreenAllowed(){return voiceAllowed()&&!blocked(rootPackage())&&!passwordVisible();}
@@ -59,6 +64,18 @@ public final class JoyControls extends AccessibilityService {
     boolean runScheduled(String name,String body){
         if(voiceBusy()||!voiceAllowed()||AppSafety.sensitiveText(name)||AppSafety.sensitiveText(body))return false;
         whatsapp.start(name,body);return true;
+    }
+    /** Launch-only policy shared by the final-transcript router and synthetic tests. */
+    void launchFromTranscript(String cmd){
+        if(!speechAllowed()||paused)return;
+        BuddyCommand parsed=BuddyCommand.parse(GeneralVoice.clean(cmd));
+        if(AppSafety.sensitiveText(cmd)||PaymentDraft.looksLikePayment(cmd)){
+            voiceStatus(false,"Banking and payments excluded.");
+        }else if(parsed.kind==BuddyCommand.Kind.OPEN_APP||parsed.kind==BuddyCommand.Kind.OPEN_WHATSAPP||parsed.kind==BuddyCommand.Kind.GREET){
+            voiceCommand(cmd);
+        }else{
+            voiceStatus(false,"Basic hands-free mode supports opening apps only.");
+        }
     }
     void voiceCommand(String raw){
         if(!voiceAllowed()||passwordVisible()||paused||checkingLaunch||(whatsapp.active()||instagram.active()))return;
@@ -119,18 +136,13 @@ public final class JoyControls extends AccessibilityService {
         if(cmd.kind==BuddyCommand.Kind.OPEN_WHATSAPP||cmd.kind==BuddyCommand.Kind.OPEN_APP){
             String app=cmd.kind==BuddyCommand.Kind.OPEN_WHATSAPP?"WhatsApp":cmd.value;
             if(AppSafety.financial("",app)){voiceStatus(false,"Banking apps are excluded.");return;}
-            if(cmd.kind==BuddyCommand.Kind.OPEN_WHATSAPP){
-                for(String pkg:new String[]{"com.whatsapp","com.whatsapp.w4b"}){
-                    Intent launch=getPackageManager().getLaunchIntentForPackage(pkg);
-                    if(launch!=null&&!SafetyGate.blockedApp(this,pkg,"WhatsApp")){
-                        try{startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));verifyLaunch(pkg,"WhatsApp",false);return;}catch(RuntimeException ignored){}
-                    }
-                }
-            }else{
-                List<AppLauncher.Entry> matches=AppLauncher.find(this,app);
-                if(matches.size()==1&&AppLauncher.open(this,matches.get(0))){verifyLaunch(matches.get(0).packageName,matches.get(0).label,false);return;}
-            }
-            voiceStatus(false,"App unavailable or ambiguous: "+app);return;
+            List<AppLauncher.Entry> matches=AppLauncher.find(this,app);
+            if(matches.size()!=1){voiceStatus(false,"App unavailable or ambiguous: "+app);return;}
+            AppLauncher.Entry target=matches.get(0);
+            if(!voiceAllowed()){return;}
+            react(BuddyFaceView.Mood.WORK,"Opening "+target.label,0);
+            if(AppLauncher.open(this,target)){verifyLaunch(target.packageName,target.label,false);return;}
+            voiceStatus(false,"App launch not accepted: "+app);return;
         }
         String kind=switch(cmd.kind){case UI_TYPE->"type";case UI_CLICK->"click";case UI_SCROLL_DOWN->"scroll_down";case UI_SCROLL_UP->"scroll_up";case UI_HOME->"home";case UI_BACK->"back";default->"";};
         if(!kind.isEmpty()){
@@ -153,7 +165,35 @@ public final class JoyControls extends AccessibilityService {
     @Override public void onServiceConnected() {
         instance = this;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        protectedWindow=protectedPackage(rootPackage());
         showOverlay();
+    }
+    /** Stop all work and invalidate asynchronous callbacks before any safe-window recovery. */
+    void cancelVoiceWork(){
+        ++launchSequence;checkingLaunch=false;++moodStamp;voiceQuietUntil=0;
+        handler.removeCallbacksAndMessages(null);
+        whatsapp.cancel();instagram.cancel();cancelTravel();stopStatusSpeech();
+        Session.clearVoiceToken();Session.clearAction();Session.clearCapture();
+        ScheduledMessageReceiver.cancel(this);
+        updateOverlay();
+    }
+    private void enterProtectedWindow(){
+        protectedWindow=true;
+        if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+        cancelVoiceWork();
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
+    }
+    private void confirmSafeWindow(String eventPackage,long sequence,int retries){
+        if(sequence!=windowSequence)return;
+        String active=rootPackage();
+        if(!protectedPackage(active)&&active.equals(eventPackage)){
+            protectedWindow=false;
+            if(overlay!=null&&!paused)overlay.setVisibility(View.VISIBLE);
+            if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
+        }else if(retries>0){
+            // A state event can precede the root switch. Stay closed while waiting.
+            handler.postDelayed(()->confirmSafeWindow(eventPackage,sequence,retries-1),100);
+        }
     }
     void suspendForPayment(){
         paused=true;whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();removeOverlay();
@@ -162,12 +202,12 @@ public final class JoyControls extends AccessibilityService {
     }
     void showOverlay() {
         paused = false;
-        if (overlay != null || wm == null) { updateOverlay(); return; }
+        if (overlay != null || wm == null) { if(overlay!=null)overlay.setVisibility(voiceAllowed()?View.VISIBLE:View.INVISIBLE);updateOverlay(); return; }
         overlay = new BuddyFaceView(this);
         overlay.setFloating(true);
         overlay.setClickable(true);
         overlay.setOnClickListener(v -> {
-            if(executing)return;
+            if(executing||!voiceAllowed())return;
             if (Session.pending != null) executeApproved(); else {
                 String pkg=rootPackage();
                 if(pkg.equals(getPackageName())) { openBuddyVoice(); }
@@ -217,7 +257,7 @@ public final class JoyControls extends AccessibilityService {
                 }
             }
         });
-        try { wm.addView(overlay, overlayParams); updateOverlay(); }
+        try { overlay.setVisibility(voiceAllowed()?View.VISIBLE:View.INVISIBLE);wm.addView(overlay, overlayParams); updateOverlay(); }
         catch (RuntimeException e) { overlay = null; overlayParams=null; toast("Cannot display Buddy icon."); }
     }
     private int cursorSize(){return Math.max(44,Math.min(100,getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("cursor_size",60)));}
@@ -299,6 +339,8 @@ public final class JoyControls extends AccessibilityService {
         return out;
     }
     private boolean passwordVisible() {
+        // Never enumerate child nodes of unidentified or protected windows.
+        if(!voiceAllowed())return true;
         for (AccessibilityNodeInfo n : nodes(getRootInActiveWindow())) if (n.isVisibleToUser() && (n.isPassword() || PrivacyPolicy.credentials(n.getText()==null?"":n.getText().toString()) || PrivacyPolicy.credentials(n.getContentDescription()==null?"":n.getContentDescription().toString()) || AppSafety.sensitiveText(n.getText()==null?"":n.getText().toString()) || AppSafety.sensitiveText(n.getContentDescription()==null?"":n.getContentDescription().toString()))) return true;
         return false;
     }
@@ -321,6 +363,7 @@ public final class JoyControls extends AccessibilityService {
         openBuddyVoice();
     }
     private AccessibilityNodeInfo findTarget(Session.Action a){
+        if(!voiceScreenAllowed()||!a.pkg.equals(rootPackage()))return null;
         AccessibilityNodeInfo root=getRootInActiveWindow();
         List<AccessibilityNodeInfo> all=nodes(root);
         if(a.kind.equals("type")){
@@ -420,17 +463,23 @@ public final class JoyControls extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         if(e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName()==null)return;
         String pkg=e.getPackageName().toString();
-        if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
-        if(SafetyGate.blockedApp(this,pkg,"") && AppSafety.financial(pkg,packageLabel(pkg))){
-            whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();
-            if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
-        }else if(overlay!=null&&!paused)overlay.setVisibility(View.VISIBLE);
+        long sequence=++windowSequence;
+        if(protectedPackage(pkg)){
+            enterProtectedWindow();
+            return;
+        }
+        if(protectedPackage(rootPackage())){
+            enterProtectedWindow();
+        }
+        // A previously blocked event must not be cleared on stale root or unknown app.
+        if(protectedWindow)confirmSafeWindow(pkg,sequence,10);
+        else if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
     }
     private String packageLabel(String pkg){
         try{return getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(pkg,0)).toString();}
         catch(RuntimeException|android.content.pm.PackageManager.NameNotFoundException ex){return "";}
     }
-    @Override public void onInterrupt() { whatsapp.cancel();instagram.cancel();cancelTravel(); Session.clearAction(); Session.clearCapture(); updateOverlay(); }
+    @Override public void onInterrupt() { ++windowSequence;enterProtectedWindow(); }
     @Override public void onDestroy() {
         whatsapp.cancel();instagram.cancel();handler.removeCallbacksAndMessages(null); cancelTravel(); removeOverlay(); Session.clearCapture(); Session.clearAction();
         if(statusTts!=null){statusTts.stop();statusTts.shutdown();statusTts=null;}

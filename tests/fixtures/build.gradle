@@ -1,0 +1,22 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'org.buddy.fixture'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'org.buddy.fixture'
+        minSdk 30
+        targetSdk 35
+        versionCode 1
+        versionName '1'
+    }
+    flavorDimensions += 'fixture'
+    productFlavors {
+        notebook { dimension 'fixture'; applicationIdSuffix '.notebook'; manifestPlaceholders = [fixtureLabel: 'Sample Notebook'] }
+        notebookextra { dimension 'fixture'; applicationIdSuffix '.notebookextra'; manifestPlaceholders = [fixtureLabel: 'Sample Notebook Extra'] }
+        protectedwindow { dimension 'fixture'; applicationIdSuffix '.protectedwindow'; manifestPlaceholders = [fixtureLabel: 'Sample Bank'] }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

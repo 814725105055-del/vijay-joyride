@@ -25,22 +25,54 @@ public final class BuddyListenService extends Service {
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){
                 armedUntil=0;release();
                 if(h!=null)h.removeCallbacksAndMessages(null);
-                if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();
+                if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
                 getSystemService(NotificationManager.class).notify(ID,notice("Paused while screen is off"));
             }else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_USER_PRESENT.equals(i.getAction())){
                 h.removeCallbacksAndMessages(null);h.post(BuddyListenService.this::listen);
             }
         }
     };
+    void cutoffForProtectedWindow(){
+        armedUntil=0;release();h.removeCallbacksAndMessages(null);
+        if(stopped)return;
+        getSystemService(NotificationManager.class).notify(ID,notice("Paused on protected screen"));
+        h.postDelayed(this::listen,500);
+    }
     void onWindowChanged(){
         JoyControls c=JoyControls.instance;
-        if(c!=null&&!c.speechAllowed()){armedUntil=0;release();h.removeCallbacksAndMessages(null);h.postDelayed(this::listen,500);}
+        if(c==null||!c.speechAllowed())cutoffForProtectedWindow();
+    }
+    private void stopNow(){
+        stopped=true;armedUntil=0;release();h.removeCallbacksAndMessages(null);
+        if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
+        stopSelf();
+    }
+    /** No actions from partial transcripts. An explicit stop invalidates queued callbacks. */
+    void routeCompletedTranscript(String transcript){
+        JoyControls c=JoyControls.instance;
+        if(stopped||locked()||c==null||!c.speechAllowed()){cutoffForProtectedWindow();return;}
+        String cmd=WakeCommand.extract(transcript,SystemClock.elapsedRealtime()<armedUntil);
+        armedUntil=0;
+        if(WakeCommand.stop(cmd)){stopNow();return;}
+        if(cmd==null){h.postDelayed(this::listen,100);return;}
+        c.react(BuddyFaceView.Mood.LISTEN,"Buddy listening",cmd.isEmpty()?7000:0);
+        if(cmd.isEmpty()){
+            armedUntil=SystemClock.elapsedRealtime()+7000;
+            h.postDelayed(this::listen,100);
+            return;
+        }
+        // Give the face one frame to show listening before the working/launch state.
+        h.postDelayed(()->{
+            if(stopped||locked()||JoyControls.instance!=c||!c.speechAllowed()){cutoffForProtectedWindow();return;}
+            c.launchFromTranscript(cmd);
+            h.postDelayed(this::listen,100);
+        },180);
     }
 
     private static final int ID=1601;
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
-        if(i!=null&&"stop".equals(i.getAction())){stopSelf();return START_NOT_STICKY;}
+        if(i!=null&&"stop".equals(i.getAction())){stopNow();return START_NOT_STICKY;}
         if(instance==this){h.removeCallbacksAndMessages(null);release();manual=false;stopped=false;armedUntil=0;failures=0;}
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -139,16 +171,8 @@ public final class BuddyListenService extends Service {
                     if(!active())return;
                     listening=false;failures=0;
                     ArrayList<String> words=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                    if(!locked()&&JoyControls.instance!=null&&JoyControls.instance.speechAllowed()&&words!=null&&!words.isEmpty()){
-                        String cmd=WakeCommand.extract(words.get(0),SystemClock.elapsedRealtime()<armedUntil);
-                        armedUntil=0;
-                        if(cmd!=null){
-                            JoyControls c=JoyControls.instance;
-                            if(cmd.isEmpty()){armedUntil=SystemClock.elapsedRealtime()+7000;if(c!=null)c.react(BuddyFaceView.Mood.LISTEN,"Buddy listening",7000);}
-                            else if(c!=null){c.voiceCommand(cmd);}
-                        }
-                    }
-                    h.postDelayed(BuddyListenService.this::listen,100);
+                    if(words!=null&&!words.isEmpty())routeCompletedTranscript(words.get(0));
+                    else {armedUntil=0;h.postDelayed(BuddyListenService.this::listen,100);}
                 }
             });
             Intent request=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -159,5 +183,5 @@ public final class BuddyListenService extends Service {
             h.postDelayed(()->{if(listening&&generation==token){release();h.postDelayed(this::listen,300);}},20000);
         }catch(RuntimeException ex){release();if(++failures>=3){advance("Speech provider could not start.");}else h.postDelayed(this::listen,1000);}
     }
-    @Override public void onDestroy(){stopped=true;h.removeCallbacksAndMessages(null);release();if(receiverRegistered){unregisterReceiver(screenReceiver);receiverRegistered=false;}if(instance==this)instance=null;super.onDestroy();}
+    @Override public void onDestroy(){stopped=true;armedUntil=0;h.removeCallbacksAndMessages(null);release();if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();if(receiverRegistered){unregisterReceiver(screenReceiver);receiverRegistered=false;}if(instance==this)instance=null;super.onDestroy();}
 }

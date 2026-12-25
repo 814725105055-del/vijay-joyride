@@ -13,6 +13,7 @@ final class Session {
     static long capturedAt;
     static Action pending;
     static long expiresAt;
+    static void clearVoiceToken(){voiceToken=null;}
     static void clearCapture() { packageName = ""; capturedAt = 0; }
     static void clearAction() { pending = null; expiresAt = 0; }
     static boolean fresh() { return !packageName.isEmpty() && capturedAt > 0 && SystemClock.elapsedRealtime() - capturedAt < 60000; }

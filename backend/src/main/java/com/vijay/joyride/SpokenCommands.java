@@ -4,7 +4,7 @@ import java.util.Locale;
 import java.util.regex.*;
 /** Anchored common spoken forms, without requiring punctuation or an AI account. */
 final class SpokenCommands {
-    private static final String OPEN="(?:open(?:\\s+(?:pannu|pannunga|chey))?|launch|start|go(?:\\s+to)?|திற(?:க்கவும்)?|ஓபன்(?:\\s+பண்ண(?:ு|ுங்க|ணும்))?|போ(?:ங்க|ணும்)?|போயிடு|தெற|తెరువు|ఓపెన్ చేయి)";
+    private static final String OPEN="(?:open(?:\\s+(?:pannu|pannunga|chey|பண்ணு|பண்ணுங்க))?|launch|start|go(?:\\s+to)?|திற(?:க்கவும்)?|ஓபன்(?:\\s+பண்ண(?:ு|ுங்க|ணும்))?|போ(?:ங்க|ணும்)?|போயிடு|தெற|తెరువు|ఓపెన్ చేయి)";
     private static final String[] APPS={"YouTube","WhatsApp","WhatsApp Business","Gmail","Facebook","Instagram","Google","Gemini","ChatGPT","Chrome","Camera","Calculator","Settings","Photos"};
     private static final String[] ALIASES={
         "youtube|you tube|யூடியூப்|யூடியூபு|யூட்யூப்|யூ டியூப்|யூடியூப் பக்கம்|యూట్యూబ్",

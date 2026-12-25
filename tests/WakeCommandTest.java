@@ -6,6 +6,23 @@ public class WakeCommandTest {
         eq(WakeCommand.extract("ஹே படி வாட்ஸ்அப் போ",false),"வாட்ஸ்அப் போ");
         eq(WakeCommand.extract("open WhatsApp",false),null);
         eq(WakeCommand.extract("Hey Buddy",false),"");
+        eq(WakeCommand.extract("Buddy, WhatsApp open பண்ணு",false),"WhatsApp open பண்ணு");
+        eq(WakeCommand.extract("buddy",false),"");
+        eq(WakeCommand.extract("Study Buddy open Sample Notebook",false),null);
+        eq(WakeCommand.extract("Buddyship open Sample Notebook",false),null);
+        eq(WakeCommand.extract("படி",false),null);
+        eq(WakeCommand.extract("WhatsApp open பண்ணு",false),null);
+        eq(WakeCommand.extract("Buddy வேண்டாம்",false),"வேண்டாம்");
+        if(!WakeCommand.stop(WakeCommand.extract("Buddy வேண்டாம்",false)))throw new AssertionError("Tamil stop");
+        if(!WakeCommand.stop(WakeCommand.extract("Hey Buddy stop listening!",false)))throw new AssertionError("English stop");
+        if(WakeCommand.stop("stopwatch")||WakeCommand.stop("do not stop")||WakeCommand.stop("open Stop"))throw new AssertionError("false stop");
+        for(String utterance:new String[]{"Hey Buddy, WhatsApp open பண்ணு","Buddy WhatsApp open pannu","Buddy open WhatsApp","ஹே படி வாட்ஸ்அப் ஓபன் பண்ணு"}){
+            String cmd=WakeCommand.extract(utterance,false);
+            if(cmd==null||BuddyCommand.parse(cmd).kind!=BuddyCommand.Kind.OPEN_WHATSAPP)throw new AssertionError("mixed-script wake/launch");
+        }
+        BuddyCommand generic=BuddyCommand.parse(WakeCommand.extract("Buddy Sample Notebook open பண்ணு",false));
+        if(generic.kind!=BuddyCommand.Kind.OPEN_APP||!generic.value.equals("Sample Notebook"))throw new AssertionError("generic mixed-script label");
+        if(!AppSafety.financial("",BuddyCommand.parse(WakeCommand.extract("Buddy open GPay",false)).value))throw new AssertionError("financial launch must be denied by gate");
         eq(WakeCommand.extract("open WhatsApp",true),"open WhatsApp");
         eq(VoiceMessage.send("message Hari saying Hi")[0],"Hari");
         eq(VoiceMessage.send("send WhatsApp message to Hari saying Call me Vijay")[1],"Call me Vijay");
@@ -14,6 +31,6 @@ public class WakeCommandTest {
         eq(VoiceMessage.read("read message from Hari on Instagram")[1],"instagram");
         eq(VoiceMessage.read("ஹரி என்ன மெசேஜ் போட்டிருக்கான் பாரு")[0],"ஹரி");
         long start=System.nanoTime();for(int i=0;i<10000;i++){WakeCommand.extract("Hey Buddy open WhatsApp",false);BuddyCommand.parse("open WhatsApp");}
-        System.out.printf("11 wake/message tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e10);
+        System.out.printf("Wake/message, mixed-script launch, stop and negative transcript tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e10);
     }
 }

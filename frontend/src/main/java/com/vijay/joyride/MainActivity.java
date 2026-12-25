@@ -212,9 +212,10 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},47);return;
         }
-        new AlertDialog.Builder(this).setTitle("Enable Hey Buddy?")
+        if(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("handsfree_offline_chosen",false)){startHandsFreeService(false);return;}
+        new AlertDialog.Builder(this).setTitle("Enable Buddy?")
             .setMessage("Offline first. If Tamil is unavailable, Buddy tries English India and US. Optional system speech fallback may send microphone audio to the selected speech provider over the internet. It is never enabled automatically. The microphone notification stays visible.")
-            .setPositiveButton("Offline only",(d,w)->startHandsFreeService(false))
+            .setPositiveButton("Offline only",(d,w)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("handsfree_offline_chosen",true).apply();startHandsFreeService(false);})
             .setNeutralButton("Allow online fallback",(d,w)->startHandsFreeService(true))
             .setNegativeButton("Cancel",null).show();
     }
@@ -295,7 +296,7 @@ public final class MainActivity extends Activity {
         if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)listen();
         if((request==46||request==47)&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startHandsFree();
     }
-    @Override protected void onStop(){if(!externalVoice)stopOffline();super.onStop();}
+    @Override protected void onStop(){if(!externalVoice)stopOffline();if(tts!=null)tts.stop();super.onStop();}
     private void teachHelp(){
         LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
         Spinner mode=new Spinner(this);
@@ -550,7 +551,7 @@ public final class MainActivity extends Activity {
         String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
         
-        if(PaymentDraft.looksLikePayment(p)){showReply("Enter a valid payment draft, or use Prepare payment draft. No money was sent.");return;}
+        if(PaymentDraft.looksLikePayment(p)){showReply("Buddy does not access payments or banking. No action was taken.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
         if(handleLocal(p)||handleLesson(p))return;
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}

@@ -29,7 +29,7 @@ final class BuddyCommand {
             return new BuddyCommand(Kind.TIME,"");
         if(lower.equals("date")||lower.equals("what is today's date")||lower.equals("தேதி என்ன")||lower.equals("இன்று என்ன தேதி"))
             return new BuddyCommand(Kind.DATE,"");
-        if(lower.equals("open whatsapp")||lower.equals("whatsapp open")||lower.equals("whatsapp திற")||lower.equals("வாட்ஸ்அப் திற")||lower.equals("வாட்ஸ்அப் ஓபன் பண்ணு")||lower.equals("whatsapp open pannu"))
+        if(lower.equals("open whatsapp")||lower.equals("whatsapp open")||lower.equals("whatsapp திற")||lower.equals("வாட்ஸ்அப் திற")||lower.equals("வாட்ஸ்அப் ஓபன் பண்ணு")||lower.equals("whatsapp open pannu")||lower.equals("whatsapp open பண்ணு"))
             return new BuddyCommand(Kind.OPEN_WHATSAPP,"");
         Matcher message=DRAFT.matcher(text);
         if(message.matches()&&message.group(1).length()<=1000)
@@ -65,7 +65,7 @@ final class BuddyCommand {
         Matcher open=Pattern.compile("^(?:open|launch|start|திற)\\s+(.+)$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(open.matches() && open.group(1).trim().length()<=80)
             return new BuddyCommand(Kind.OPEN_APP,open.group(1).trim().replaceAll("[?!.]+$",""));
-        Matcher suffix=Pattern.compile("^(.+?)\\s+(?:open(?:\\s+pannu)?|திற|திறக்கவும்|ஓபன்(?:\\s+பண்ணு)?|ஓபன்\\s+பண்ணுங்க)[?!.]*$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
+        Matcher suffix=Pattern.compile("^(.+?)\\s+(?:open(?:\\s+(?:pannu|pannunga|பண்ணு|பண்ணுங்க))?|திற|திறக்கவும்|ஓபன்(?:\\s+பண்ணு)?|ஓபன்\\s+பண்ணுங்க)[?!.]*$",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(text);
         if(suffix.matches() && suffix.group(1).trim().length()<=80)
             return new BuddyCommand(Kind.OPEN_APP,suffix.group(1).trim());
         return new BuddyCommand(Kind.CHAT,text);
