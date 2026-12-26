@@ -28,7 +28,7 @@ final class WhatsAppFlow {
             Set<String> numbers=new HashSet<>();
             String country=Locale.getDefault().getCountry();
             try(Cursor q=c.getContentResolver().query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                new String[]{"display_name","data1","data4"},null,null,null)){
+                new String[]{"display_name","data1","data4"},"display_name = ? COLLATE NOCASE",new String[]{name},null)){
                 if(q!=null)while(q.moveToNext()){
                     if(!VoiceMessage.normalized(q.getString(0)).equals(VoiceMessage.normalized(name)))continue;
                     String n=q.getString(2);

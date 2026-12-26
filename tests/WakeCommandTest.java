@@ -14,6 +14,6 @@ public class WakeCommandTest {
         eq(VoiceMessage.read("read message from Hari on Instagram")[1],"instagram");
         eq(VoiceMessage.read("ஹரி என்ன மெசேஜ் போட்டிருக்கான் பாரு")[0],"ஹரி");
         long start=System.nanoTime();for(int i=0;i<10000;i++){WakeCommand.extract("Hey Buddy open WhatsApp",false);BuddyCommand.parse("open WhatsApp");}
-        System.out.printf("11 wake/message tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e7);
+        System.out.printf("11 wake/message tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e10);
     }
 }
