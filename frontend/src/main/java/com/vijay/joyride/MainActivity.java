@@ -63,13 +63,8 @@ public final class MainActivity extends Activity {
         TextView heading=new TextView(this);heading.setText("Buddy");heading.setTextColor(INK);heading.setTextSize(30);heading.setTypeface(null,android.graphics.Typeface.BOLD);
         hero.addView(heading);main.addView(hero);
         label(main,"Ready to help • உன் உதவியாளர்",15,MUTED);
-        button(main,"Start Buddy",()->{
-            if(JoyControls.instance!=null){JoyControls.instance.showOverlay();moveTaskToBack(true);}
-            else new AlertDialog.Builder(this).setTitle("Enable floating Buddy?")
-                .setMessage("Android requires your manual Accessibility approval. You can still use typed commands here.")
-                .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
-                .setNegativeButton("Not now",null).show();
-        });
+        button(main,"Start Buddy",this::startHandsFree);
+        button(main,"Stop background listening",()->{stopService(new Intent(this,BuddyListenService.class));toast("Background listening stopped.");});
         prompt=field(main,"Say or type a command…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         prompt.setMinLines(2);prompt.setSaveEnabled(false);
         button(main,"🎙 Speak to Buddy",this::listen);
@@ -142,7 +137,8 @@ public final class MainActivity extends Activity {
         if(android.os.Build.MANUFACTURER.toLowerCase(Locale.ROOT).contains("honor"))label(settingsPanel,"HONOR / MagicOS: search Settings for App launch and review Buddy's Run in background setting if needed.",13,MUTED);
         button(settingsPanel,"Browse installed apps",()->chooseApp(""));
         button(settingsPanel,"Share a photo",this::pickPhoto);
-        button(settingsPanel,"Prepare payment draft (manual approval)",()->openPaymentDraft(null));
+        button(settingsPanel,"Allow contact lookup for voice messages",()->requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},45));
+        button(settingsPanel,"Allow active message reading",()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         settingsPanel.setVisibility(View.GONE);
 
         clearProposal();
@@ -206,6 +202,28 @@ public final class MainActivity extends Activity {
         i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,offlineOnly.isChecked());
         return i;
     }
+    private void startHandsFree(){
+        if(JoyControls.instance==null){
+            new AlertDialog.Builder(this).setTitle("Vijay, Accessibility permission needed")
+                .setMessage("Enable Buddy controls manually for app navigation, typing and explicitly requested messages.")
+                .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Cancel",null).show();return;
+        }
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},46);return;
+        }
+        if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},47);return;
+        }
+        new AlertDialog.Builder(this).setTitle("Enable Hey Buddy?")
+            .setMessage("Buddy listens using the device's offline speech recognizer while unlocked. A foreground microphone notification remains visible; stop at any time. Speech support and speed depend on your phone.")
+            .setPositiveButton("Start listening",(d,w)->{
+                try{
+                    stopOffline();JoyControls.instance.showOverlay();
+                    startForegroundService(new Intent(this,BuddyListenService.class));
+                    handler.postDelayed(()->{if(!isDestroyed())moveTaskToBack(true);},500);
+                }catch(RuntimeException e){toast("Microphone service could not start. Review permissions.");}
+            }).setNegativeButton("Cancel",null).show();
+    }
     private void listen(){
         if(voiceActive){toast("Already listening. Finish your command.");return;}
         if(busy){toast("AI request is still running. Try again shortly.");return;}
@@ -219,7 +237,7 @@ public final class MainActivity extends Activity {
             output.setText("Offline speech unavailable on this device. Turn off Offline-only or type a command.");return;
         }
         if(!offline&&!android.speech.SpeechRecognizer.isRecognitionAvailable(this)){listenSystem();return;}
-        stopOffline();voiceActive=true;long stamp=++voiceSequence;
+        stopOffline();if(BuddyListenService.instance!=null)BuddyListenService.instance.pauseForManual();voiceActive=true;long stamp=++voiceSequence;
         output.setText("Listening… Speak one command.");mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",0);
         try{
             offlineRecognizer=offline?android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this):android.speech.SpeechRecognizer.createSpeechRecognizer(this);
@@ -264,10 +282,12 @@ public final class MainActivity extends Activity {
     private void stopOffline(){
         voiceSequence++;voiceActive=false;
         if(offlineRecognizer!=null){offlineRecognizer.destroy();offlineRecognizer=null;}
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.resumeAfterManual();
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
         if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)listen();
+        if((request==46||request==47)&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startHandsFree();
     }
     @Override protected void onStop(){if(!externalVoice)stopOffline();super.onStop();}
     private void teachHelp(){
@@ -522,8 +542,7 @@ public final class MainActivity extends Activity {
         if(busy)return;
         String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
-        PaymentDraft payment=PaymentDraft.parseCommand(p);
-        if(payment!=null){openPaymentDraft(payment);return;}
+        
         if(PaymentDraft.looksLikePayment(p)){showReply("Enter a valid payment draft, or use Prepare payment draft. No money was sent.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
         if(handleLocal(p)||handleLesson(p))return;
@@ -595,3 +614,4 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 }
+
