@@ -35,6 +35,11 @@ public final class JoyControls extends AccessibilityService {
     private long voiceQuietUntil;
     private boolean checkingLaunch;
     private long launchSequence;
+    // Observation-only receipt: created AFTER Android accepted a launch.
+    // It cannot launch anything, read children, type, or invoke any UI action.
+    private AppLauncher.Entry launchReceipt;
+    private long receiptDeadline;
+    private String receiptSource;
     // This latch is set from window events before touching any child nodes.
     private boolean protectedWindow=true;
     private long windowSequence;
@@ -106,27 +111,58 @@ public final class JoyControls extends AccessibilityService {
                 if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
                 return;
             }
+            final String source=rootPackage();
             if(!AppLauncher.open(this,target)){
                 checkingLaunch=false;voiceLaunchStatus(false,"Android did not accept the app launch.");return;
             }
-            verifyVoiceLaunch(seq,target,SystemClock.elapsedRealtime()+3500);
+            launchReceipt=target;receiptSource=source;
+            receiptDeadline=SystemClock.elapsedRealtime()+3500;
+            observeVoiceLaunch(target);
         },320);
     }
-    private void verifyVoiceLaunch(long seq,AppLauncher.Entry target,long deadline){
-        if(seq!=launchSequence)return;
-        if(!speechAllowed()||paused){
-                if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
-                cancelVoiceWork();
-                if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
-                return;
-            }
-        if(target.packageName.equals(rootPackage())){
-            checkingLaunch=false;voiceLaunchStatus(true,"Opened "+target.label+".");return;
+    /**
+     * When Android is switching windows the accessibility root may temporarily
+     * be absent. Close all active capabilities immediately. Only a passive
+     * receipt for the already-requested launch may survive this short neutral
+     * gap; a real/unknown-package event, payment, credential, Stop or timeout
+     * discards it, and it never triggers a second activity request.
+     */
+    private void suspendLaunchObservation(){
+        AppLauncher.Entry receipt=launchReceipt;
+        if(receipt==null){enterProtectedWindow();return;}
+        long deadline=receiptDeadline;String source=receiptSource;
+        if(!protectedWindow){
+            protectedWindow=true;
+            if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+            cancelVoiceWork();
+            launchReceipt=receipt;receiptDeadline=deadline;receiptSource=source;
+            checkingLaunch=true;
+            if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
         }
-        if(SystemClock.elapsedRealtime()>deadline){
-            checkingLaunch=false;voiceLaunchStatus(false,"Launch requested, but target foreground not verified.");return;
+        handler.postDelayed(()->observeVoiceLaunch(receipt),100);
+    }
+    private void observeVoiceLaunch(AppLauncher.Entry receipt){
+        if(launchReceipt!=receipt)return;
+        if(paused||SystemClock.elapsedRealtime()>receiptDeadline){
+            launchReceipt=null;receiptSource=null;checkingLaunch=false;
+            if(speechAllowed()&&!paused)voiceLaunchStatus(false,"Launch requested, but target foreground not verified.");
+            return;
         }
-        handler.postDelayed(()->verifyVoiceLaunch(seq,target,deadline),100);
+        String active=rootPackage();
+        if(active.isEmpty()){suspendLaunchObservation();return;}
+        if(protectedPackage(active)){enterProtectedWindow();return;}
+        if(protectedWindow){
+            // Wait for the matching safe window event. No screen reads or
+            // animation while the safety latch is closed.
+            handler.postDelayed(()->observeVoiceLaunch(receipt),100);
+            return;
+        }
+        if(!speechAllowed()){enterProtectedWindow();return;}
+        if(receipt.packageName.equals(active)){
+            launchReceipt=null;receiptSource=null;checkingLaunch=false;
+            voiceLaunchStatus(true,"Opened "+receipt.label+".");return;
+        }
+        handler.postDelayed(()->observeVoiceLaunch(receipt),100);
     }
     private void voiceLaunchStatus(boolean ok,String message){
         if(!speechAllowed()||paused)return;
@@ -239,7 +275,7 @@ public final class JoyControls extends AccessibilityService {
     }
     /** Stop all work and invalidate asynchronous callbacks before any safe-window recovery. */
     void cancelVoiceWork(){
-        ++launchSequence;checkingLaunch=false;++moodStamp;voiceQuietUntil=0;
+        ++launchSequence;checkingLaunch=false;launchReceipt=null;receiptSource=null;++moodStamp;voiceQuietUntil=0;
         handler.removeCallbacksAndMessages(null);
         whatsapp.cancel();instagram.cancel();cancelTravel();stopStatusSpeech();
         cancelVoiceMotion(true);pointerDown=false;
@@ -266,6 +302,7 @@ public final class JoyControls extends AccessibilityService {
                 if(overlay.getVisibility()!=View.VISIBLE){moveTo(anchorX,anchorY);overlay.setVisibility(View.VISIBLE);}
             }
             if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
+            if(safe&&launchReceipt!=null)observeVoiceLaunch(launchReceipt);
         }else if(retries>0){
             // A state event can precede the root switch. Stay closed while waiting.
             handler.postDelayed(()->confirmSafeWindow(eventPackage,sequence,retries-1),100);
@@ -381,6 +418,7 @@ public final class JoyControls extends AccessibilityService {
             @Override public void run(){
                 if(stamp!=motionStamp)return;
                 if(!speechAllowed()){
+                    if(rootPackage().isEmpty()&&launchReceipt!=null){suspendLaunchObservation();return;}
                     if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
                     cancelVoiceWork();
                     if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
@@ -537,7 +575,7 @@ public final class JoyControls extends AccessibilityService {
     void stopStatusSpeech(){pendingSpeech=null;if(statusTts!=null)statusTts.stop();}
     private void speakStatus(String message){
         android.content.SharedPreferences prefs=getSharedPreferences("buddy_setup",MODE_PRIVATE);
-        if(!prefs.getBoolean("sound",true)||!voiceAllowed())return;
+        if(!prefs.getBoolean("sound",true)||!speechAllowed())return;
         pendingSpeech=message;
         if(statusTts==null){
             statusTts=new android.speech.tts.TextToSpeech(this,result->{
@@ -602,8 +640,13 @@ public final class JoyControls extends AccessibilityService {
             enterProtectedWindow();
             return;
         }
-        if(protectedPackage(rootPackage())){
-            enterProtectedWindow();
+        String active=rootPackage();
+        if(protectedPackage(active)){
+            // Only a known safe source/target event may bridge a transient
+            // absent root for the already-submitted launch receipt.
+            if(active.isEmpty()&&launchReceipt!=null&&(pkg.equals(launchReceipt.packageName)||pkg.equals(receiptSource)))
+                suspendLaunchObservation();
+            else enterProtectedWindow();
         }
         // A previously blocked event must not be cleared on stale root or unknown app.
         if(protectedWindow||pkg.equals(rootPackage()))confirmSafeWindow(pkg,sequence,50);

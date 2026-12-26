@@ -45,7 +45,7 @@ jobs:
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest :fixtures:assembleDebug
       - name: Verify signature (not a release)
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk | tee build-signature.txt
           cp app/build/outputs/apk/debug/app-debug.apk Buddy-B20-debug.apk
           sha256sum Buddy-B20-debug.apk
       - name: Enable emulator hardware acceleration
@@ -71,7 +71,7 @@ jobs:
             adb shell pm grant com.vijay.joyride android.permission.RECORD_AUDIO
             adb shell pm grant com.vijay.joyride android.permission.POST_NOTIFICATIONS
             adb shell am instrument -w -r com.vijay.joyride.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
-            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 29 (not ASR, not physical)' launch-regression.txt
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 31 (not ASR, not physical)' launch-regression.txt
             grep -F 'Synthetic TTS active before cutoff: true' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
             test ! -f legacy-smoke-failed
@@ -110,6 +110,7 @@ jobs:
           path: |
             Buddy-B20-emulator.png
             launch-regression.txt
+            build-signature.txt
             candidate-signature.txt
             candidate-sha256.txt
           if-no-files-found: ignore

@@ -190,7 +190,13 @@ public final class LaunchRegression extends Instrumentation {
         check("working state visibly moved overlay before Android activity request",true);
         waitFor("injected launch observed",()->NOTE.equals(foreground()));
         check("wake plus armed mixed-script followup opened exact discovered package",true);
-        waitFor("observed foreground success state",()->faceDescription().equals("Opened Sample Notebook.")&&visible());
+        try{
+            waitFor("observed foreground success state",()->faceDescription().equals("Opened Sample Notebook.")&&visible());
+        }catch(AssertionError error){
+            Bundle details=new Bundle();
+            details.putString("stream",main(()->"Synthetic result oracle: foreground="+foreground()+", face="+faceDescription()+", visible="+visible()+", allowed="+JoyControls.instance.voiceAllowed()+", speechAllowed="+JoyControls.instance.speechAllowed()+"\n"));
+            sendStatus(0,details);throw error;
+        }
         waitFor("result overlay movement",()->faceDescription().equals("Opened Sample Notebook.")&&moved(anchor)&&visible());
         check("verified foreground shown in moving result state",true);
         waitFor("idle stable anchor",()->faceDescription().startsWith("Buddy •")&&Arrays.equals(anchor,overlayPosition()));
@@ -207,6 +213,22 @@ public final class LaunchRegression extends Instrumentation {
         inject("Buddy Gemini");
         Thread.sleep(2500);
         check("bare assistant name is not an explicit launch",main(()->EXTRA.equals(foreground())));
+        // Interrupt a real queued launch during WORK using an external safe test
+        // fixture switch. Android may already have accepted the one launch request;
+        // no additional activity request or result receipt may survive cutoff.
+        inject("Buddy open Sample Notebook");
+        waitFor("queued launch working before external protected switch",()->faceDescription().startsWith("Opening ")&&visible());
+        openFixture(BANK);
+        waitFor("protected launch interruption",()->!visible()&&!fake.active&&!motionActive());
+        check("protected switch discarded launch receipt and pending launch",main(()->{
+            Field receipt=JoyControls.class.getDeclaredField("launchReceipt");receipt.setAccessible(true);
+            Field checking=JoyControls.class.getDeclaredField("checkingLaunch");checking.setAccessible(true);
+            return receipt.get(JoyControls.instance)==null&&!checking.getBoolean(JoyControls.instance);
+        }));
+        openFixture(EXTRA);
+        waitFor("safe extra after interrupted launch",()->visible()&&fake.active);
+        Thread.sleep(650);
+        check("interrupted launch never replayed on safe exit",main(()->EXTRA.equals(foreground())));
         // Exercise the actual wake route and externally enter a protected fixture
         // while the visual motion is live. No financial account or content.
         inject("Buddy");
