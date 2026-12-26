@@ -31,23 +31,24 @@
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:label="Buddy" android:icon="@drawable/ic_joy" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
-        <activity android:name=".WelcomeActivity" android:exported="false"/>
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
+    <application android:label="Buddy Test" android:icon="@drawable/ic_joy" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
+        <activity android:name="com.vijay.joyride.WelcomeActivity" android:exported="false"/>
+        <activity android:name="com.vijay.joyride.MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name=".JoyControls" android:label="Vijay Joyride Controls" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+        <service android:name="com.vijay.joyride.JoyControls" android:label="Buddy Test Controls" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/controls"/>
         </service>
-        <service android:name=".BuddyListenService" android:exported="false" android:foregroundServiceType="microphone"/>
-        <service android:name=".BuddyNotifications" android:label="Buddy message reading" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+        <service android:name="com.vijay.joyride.BuddyListenService" android:exported="false" android:foregroundServiceType="microphone"/>
+        <service android:name="com.vijay.joyride.BuddyNotifications" android:label="Buddy Test message reading" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
         <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
     </service>
-    <receiver android:name=".ScheduledMessageReceiver" android:exported="false"/>
+    <receiver android:name="com.vijay.joyride.ScheduledMessageReceiver" android:exported="false"/>
     </application>
 </manifest>
+
 

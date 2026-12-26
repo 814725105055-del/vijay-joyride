@@ -65,6 +65,19 @@ class ProjectChecks(unittest.TestCase):
         manifest = (ROOT/"app/src/main/AndroidManifest.xml").read_text()
         self.assertNotIn("READ_MEDIA_IMAGES",manifest)
 
+    def test_standalone_isolation(self):
+        build=(ROOT/"app/build.gradle").read_text()
+        self.assertIn("applicationId 'com.vijay.joyride.standalone'",build)
+        self.assertIn("testApplicationId 'com.vijay.joyride.standalone.test'",build)
+        app=ET.parse(ROOT/"app/src/main/AndroidManifest.xml").getroot().find("application")
+        self.assertEqual(app.attrib[NS+"label"],"Buddy Test")
+        self.assertEqual(app.find("service").attrib[NS+"label"],"Buddy Test Controls")
+        for tag in ("activity","service","receiver"):
+            self.assertTrue(all(x.attrib[NS+"name"].startswith("com.vijay.joyride.") for x in app.findall(tag)))
+        self.assertEqual(app.findall("service")[1].attrib[NS+"exported"],"false")
+        self.assertEqual(app.find("receiver").attrib[NS+"exported"],"false")
+        self.assertIsNone(app.find("provider"))
+
     def test_build_workflow(self):
         workflow = (ROOT/".github/workflows/build.yml").read_text()
         self.assertIn("assembleDebug", workflow)
@@ -73,4 +86,5 @@ class ProjectChecks(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
 

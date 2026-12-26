@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Instrumentation only: injects final text, never recognizes speech or accesses a real account. */
 public final class LaunchRegression extends Instrumentation {
+    private static final String OLD="com.vijay.joyride", NEW="com.vijay.joyride.standalone";
     private static final String NOTE="org.buddy.fixture.notebook", EXTRA="org.buddy.fixture.notebookextra", BANK="org.buddy.fixture.protectedwindow";
     private int passed;
     private UiAutomation ui;
@@ -72,6 +73,11 @@ public final class LaunchRegression extends Instrumentation {
             byte[] buf=new byte[4096];while(in.read(buf)!=-1){}
         }
     }
+    private String shellText(String cmd)throws Exception{
+        try(ParcelFileDescriptor p=ui.executeShellCommand(cmd);InputStream in=new FileInputStream(p.getFileDescriptor())){
+            return new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).trim();
+        }
+    }
     private void openFixture(String pkg)throws Exception{
         shell("am start -W -n "+pkg+"/org.buddy.fixture.FixtureActivity");
         waitFor("foreground "+pkg,()->pkg.equals(foreground()));
@@ -125,7 +131,7 @@ public final class LaunchRegression extends Instrumentation {
         throw new AssertionError("Visible button not found: "+exact);
     }
     private void startListening(boolean first)throws Exception{
-        shell("am start -W -n com.vijay.joyride/.MainActivity");
+        shell("am start -W -n "+getTargetContext().getPackageName()+"/com.vijay.joyride.MainActivity");
         clickText("Start Buddy");
         if(first)clickText("Offline only");
         waitFor("actual service and mock provider ready",()->BuddyListenService.instance!=null&&fake.active);
@@ -145,7 +151,7 @@ public final class LaunchRegression extends Instrumentation {
         if(!main(()->JoyControls.instance!=null)){
             shell("settings put secure accessibility_enabled 0");
             shell("settings put secure enabled_accessibility_services ''");
-            shell("settings put secure enabled_accessibility_services com.vijay.joyride/.JoyControls");
+            shell("settings put secure enabled_accessibility_services "+getTargetContext().getPackageName()+"/com.vijay.joyride.JoyControls");
             shell("settings put secure accessibility_enabled 1");
         }
         waitFor("accessibility service connected after explicit emulator rebind",()->JoyControls.instance!=null);
@@ -159,6 +165,11 @@ public final class LaunchRegression extends Instrumentation {
         check("shared partial label ambiguous",main(()->AppLauncher.find(JoyControls.instance,"Sample Note").size()==2));
         check("voice exact lookup refuses both shared and unique partial labels",main(()->AppLauncher.findForVoice(JoyControls.instance,"Sample Note").isEmpty()&&AppLauncher.findForVoice(JoyControls.instance,"Notebook Extra").isEmpty()));
         check("protected fixture cannot be resolved",main(()->AppLauncher.find(JoyControls.instance,"Sample Bank").isEmpty()));
+        check("standalone identity refuses installed old Buddy or itself in voice resolver",main(()->{
+            JoyControls c=JoyControls.instance;
+            return NEW.equals(c.getPackageName())&&SafetyGate.blockedApp(c,OLD,"Buddy")
+                &&AppLauncher.findForVoice(c,"Buddy").isEmpty()&&AppLauncher.findForVoice(c,"Buddy Test").isEmpty();
+        }));
         // A real drag on the synthetic fixture moves the user's rest point.
         int[] beforeDrag=main(()->overlayPosition());
         int[] center=main(()->{
@@ -173,9 +184,25 @@ public final class LaunchRegression extends Instrumentation {
         check("user drag sets stable resting position",main(()->Arrays.equals(dragged,overlayPosition())));
         startListening(true);
         check("single visible Start with offline setup enabled real service and synthetic recognizer; app backgrounded",true);
+        check("only the independent test is listening with old app installed",
+            shellText("pm path "+OLD).startsWith("package:")&&shellText("pidof "+OLD+" || true").isEmpty()
+            &&shellText("settings get secure enabled_accessibility_services").contains(NEW+"/com.vijay.joyride.JoyControls")
+            &&!shellText("settings get secure enabled_accessibility_services").contains(OLD+"/")
+            &&main(()->NEW.equals(BuddyListenService.instance.getPackageName())&&fake.active));
+
+        // These callback events are synthetic, with no acoustic input. Check the
+        // actual service's fixed-vocabulary diagnostic, not raw speech text.
+        main(()->{fake.listener.onBeginningOfSpeech();return null;});
+        check("synthetic speech beginning diagnostic reported",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.CAPTURE_STARTED));
+        main(()->{fake.listener.onEndOfSpeech();return null;});
+        check("synthetic capture end diagnostic reported",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.CAPTURE_ENDED));
         inject("open Sample Notebook");
         Thread.sleep(500);
         check("no-wake transcript cannot launch",main(()->EXTRA.equals(foreground())));
+        check("no-wake final recognition diagnostic contains only fixed stage",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.NO_WAKE));
+        inject("Buddy open Buddy");
+        Thread.sleep(2500);
+        check("voice request cannot open old Buddy or re-enter test app",main(()->EXTRA.equals(foreground())&&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.REJECTED));
         waitFor("mock ready for wake",()->fake.active);
         final int[] anchor=main(()->overlayPosition());
         long wakeAt=SystemClock.elapsedRealtime();
@@ -186,6 +213,7 @@ public final class LaunchRegression extends Instrumentation {
         check("wake physically moved overlay window on emulator",true);
         inject("Sample Notebook open பண்ணு");
         waitFor("working state",()->faceDescription().startsWith("Opening ")&&visible());
+        check("launch accepted diagnostic before foreground request",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.LAUNCH_ACCEPTED));
         waitFor("working overlay movement",()->moved(anchor)&&visible());
         check("working state visibly moved overlay before Android activity request",true);
         waitFor("injected launch observed",()->NOTE.equals(foreground()));
@@ -199,6 +227,7 @@ public final class LaunchRegression extends Instrumentation {
         }
         waitFor("result overlay movement",()->faceDescription().equals("Opened Sample Notebook.")&&moved(anchor)&&visible());
         check("verified foreground shown in moving result state",true);
+        check("observed foreground diagnostic reported",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.FOREGROUND_VERIFIED));
         waitFor("idle stable anchor",()->faceDescription().startsWith("Buddy •")&&Arrays.equals(anchor,overlayPosition()));
         Thread.sleep(250);
         check("result returned to idle without overlay drift",main(()->Arrays.equals(anchor,overlayPosition())&&!motionActive()));
@@ -238,6 +267,7 @@ public final class LaunchRegression extends Instrumentation {
         final int[] cut=main(()->overlayLayout());
         Thread.sleep(450);
         check("protected switch cut off live wake motion; no later layout movement",main(()->!visible()&&!motionActive()&&Arrays.equals(cut,overlayLayout())));
+        check("protected cutoff diagnostic discards previous recognition stage",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.PROTECTED));
         openFixture(EXTRA);
         waitFor("safe return at rest anchor",()->visible()&&Arrays.equals(anchor,overlayPosition())&&!motionActive()&&fake.active);
         inject("open Sample Notebook");
@@ -331,4 +361,5 @@ public final class LaunchRegression extends Instrumentation {
         catch(Throwable t){result.putString("stream","SYNTHETIC REGRESSION FAILED: "+t+"\n");finish(0,result);}
     }
 }
+
 

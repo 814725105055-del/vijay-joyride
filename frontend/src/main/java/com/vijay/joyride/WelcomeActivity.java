@@ -54,7 +54,7 @@ public final class WelcomeActivity extends Activity {
     private void render(){
         if(stage==0){primary.setText("Start");secondary.setVisibility(View.GONE);}
         else if(stage==1){title.setText("Microphone");detail.setText("Allow voice commands. You can also type.");primary.setText("Allow microphone");secondary.setText("Use typing instead");secondary.setVisibility(View.VISIBLE);}
-        else{title.setText("Floating Buddy");detail.setText("Enable Vijay Joyride Controls in Android Accessibility. Only approved actions; payment and banking screens are excluded.");primary.setText("Open accessibility settings");secondary.setText("Continue without cursor");secondary.setVisibility(View.VISIBLE);}
+        else{title.setText("Floating Buddy");detail.setText("Enable Buddy Test Controls in Android Accessibility. Stop old Buddy listening first. Only approved actions; payment and banking screens are excluded.");primary.setText("Open accessibility settings");secondary.setText("Continue without cursor");secondary.setVisibility(View.VISIBLE);}
     }
     private void reveal(){
         if(opened)return;opened=true;primary.setEnabled(false);
@@ -95,3 +95,4 @@ public final class WelcomeActivity extends Activity {
         else if(code==71)detail.setText("Microphone was not granted. You can retry or continue with typing.");
     }
 }
+

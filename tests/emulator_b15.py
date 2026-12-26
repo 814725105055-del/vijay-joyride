@@ -1,4 +1,10 @@
-import re, subprocess, time, xml.etree.ElementTree as ET
+import os, re, subprocess, time, xml.etree.ElementTree as ET
+
+PACKAGE=os.environ.get("BUDDY_TEST_PACKAGE","com.vijay.joyride")
+STANDALONE=PACKAGE=="com.vijay.joyride.standalone"
+COMPONENT=PACKAGE+"/com.vijay.joyride."
+APP_LABEL="Buddy Test" if STANDALONE else "Buddy"
+CURSOR_TITLE="BuddyTestCursor" if STANDALONE else "BuddyCursor"
 
 def adb(*args):
     try:
@@ -45,7 +51,7 @@ def cursor_frame():
     blocks=re.split(r'(?=\n\s*Window #\d+ Window\{)',dump)
     for b in blocks:
         head=b.strip().splitlines()[0] if b.strip() else ""
-        if "BuddyCursor" in head:
+        if CURSOR_TITLE in head:
             m=re.search(r'(?:mFrame|frame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]',b)
             if m:return tuple(map(int,m.groups()))
             print("Cursor window:",head)
@@ -58,7 +64,7 @@ print(adb("install","-r","Buddy-B20-debug.apk"))
 adb("shell","input","keyevent","82")
 adb("logcat","-c")
 def start_buddy():
-    out=adb("shell","am","start","-W","-n","com.vijay.joyride/.MainActivity")
+    out=adb("shell","am","start","-W","-n",COMPONENT+"MainActivity")
     return out if "Status: ok" in out else None
 launch=wait_for(start_buddy,75)
 print(launch)
@@ -71,7 +77,7 @@ tap(wait_for(lambda:find(lambda a:a.get("text")=="Use typing instead")))
 wait_for(lambda:find(lambda a:a.get("text")=="Floating Buddy"))
 tap(wait_for(lambda:find(lambda a:a.get("text")=="Continue without cursor")))
 print("PASS: short gift onboarding and permission choices")
-wait_for(lambda:find(lambda a:a.get("text")=="Buddy"))
+wait_for(lambda:find(lambda a:a.get("text")==APP_LABEL))
 print("PASS: Android 16 launch")
 assert find(lambda a:a.get("text")=="Settings") is not None
 assert find(lambda a:a.get("text")=="API key (session only)") is None
@@ -105,9 +111,9 @@ print("PASS: local dictation refuses without a permitted snapshot")
 command("Buddy open Settings")
 wait_for(lambda:bool(re.search(r"mCurrentFocus=.*com\.android\.settings",adb("shell","dumpsys","window"))))
 print("PASS: non-financial app launched")
-adb("shell","am","start","-W","-n","com.vijay.joyride/.MainActivity")
+adb("shell","am","start","-W","-n",COMPONENT+"MainActivity")
 # Turn on only our service on this disposable emulator, never on a user's physical phone.
-adb("shell","settings","put","secure","enabled_accessibility_services","com.vijay.joyride/.JoyControls")
+adb("shell","settings","put","secure","enabled_accessibility_services",COMPONENT+"JoyControls")
 adb("shell","settings","put","secure","accessibility_enabled","1")
 adb("shell","input","keyevent","3")
 time.sleep(3)
@@ -126,7 +132,7 @@ if after is None:
     dump=adb("shell","dumpsys","window","windows")
     print("Synthetic emulator focus:",*[l.strip() for l in dump.splitlines() if "mCurrentFocus" in l])
     for block in re.split(r'(?=\n\s*Window #\d+ Window\{)',dump):
-        if block.splitlines() and "BuddyCursor" in block.splitlines()[0]:
+        if block.splitlines() and CURSOR_TITLE in block.splitlines()[0]:
             print("Cursor flags:",*[l.strip() for l in block.splitlines() if any(k in l for k in ("mViewVisibility","mHasSurface","isVisible","mFrame","mSurfaceShown"))])
 assert after is not None,"Cursor did not move after 3 real drag attempts"
 assert abs(after[0]-before[0])>30 or abs(after[1]-before[1])>30
@@ -137,9 +143,10 @@ logs=adb("logcat","-d","-s","AndroidRuntime:E")
 assert "FATAL EXCEPTION" not in logs,logs
 print("PASS: no fatal runtime error")
 # Aggregate memory only; no personal data or actual message contents in the report.
-mem=adb("shell","dumpsys","meminfo","com.vijay.joyride")
+mem=adb("shell","dumpsys","meminfo",PACKAGE)
 for line in mem.splitlines():
     if "TOTAL PSS:" in line or re.match(r"^\s*TOTAL\s+\d+",line):print("EMULATOR RAM:",line.strip())
 print("EMULATOR RAM: measured after cursor test; not physical HONOR and not active microphone")
+
 
 

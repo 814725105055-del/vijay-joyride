@@ -3,11 +3,12 @@ android {
     namespace 'com.vijay.joyride'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.vijay.joyride'
+        applicationId 'com.vijay.joyride.standalone'
+        testApplicationId 'com.vijay.joyride.standalone.test'
         minSdk 30
         targetSdk 35
-        versionCode 22
-        versionName '20.2.0-launch-research'
+        versionCode 23
+        versionName '20.2.1-standalone-test'
         testInstrumentationRunner 'com.vijay.joyride.LaunchRegression'
     }
     sourceSets {
@@ -21,5 +22,6 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
 
 

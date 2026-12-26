@@ -6,6 +6,7 @@ on:
     paths-ignore: ["research/**"]
 permissions:
   contents: read
+  actions: read # read only the earlier approved test artifact in this same repository
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -15,6 +16,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Retrieve exact previous Buddy candidate for disposable coexistence test
+        uses: actions/download-artifact@v4
+        with:
+          name: Buddy-test-APK
+          run-id: '51871316545'
+          github-token: ${{ github.token }}
+          path: old-candidate
       - name: Prepare preinstalled Android SDK
         run: |
           echo "SDK: $ANDROID_HOME"
@@ -43,10 +51,22 @@ jobs:
           java -cp /tmp/buddy-tests com.vijay.joyride.RecipientGuardTest
       - name: Build signed debug candidate and synthetic fixtures
         run: gradle --no-daemon :app:assembleDebug :app:lintDebug :app:assembleDebugAndroidTest :fixtures:assembleDebug
-      - name: Verify signature (not a release)
+      - name: Verify both APK identities, signatures and unchanged permission declarations
         run: |
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk | tee build-signature.txt
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          echo '46963f2d4d6945d5f2dfd9866b854bfd5a059ae2cabc8f205f9bf9238b3271c6  old-candidate/Buddy.apk' | sha256sum -c -
+          "$tools/apksigner" verify --verbose --print-certs old-candidate/Buddy.apk | tee old-signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 1481c149a3e45124bf1dd53dabc59123e977de523115d63896e6229a70b6c274' old-signature.txt
+          "$tools/apksigner" verify --verbose --print-certs app/build/outputs/apk/debug/app-debug.apk | tee build-signature.txt
           cp app/build/outputs/apk/debug/app-debug.apk Buddy-B20-debug.apk
+          "$tools/aapt" dump badging old-candidate/Buddy.apk | grep "^package: name='com.vijay.joyride' versionCode='21'"
+          "$tools/aapt" dump badging Buddy-B20-debug.apk | grep "^package: name='com.vijay.joyride.standalone' versionCode='23'"
+          "$tools/aapt" dump badging Buddy-B20-debug.apk | grep -Fx "application-label:'Buddy Test'"
+          "$tools/aapt" dump permissions old-candidate/Buddy.apk | grep '^uses-permission:' | sort > old-permissions.txt
+          "$tools/aapt" dump permissions Buddy-B20-debug.apk | grep '^uses-permission:' | sort > candidate-permissions.txt
+          diff -u old-permissions.txt candidate-permissions.txt
+          cat candidate-permissions.txt
           sha256sum Buddy-B20-debug.apk
       - name: Enable emulator hardware acceleration
         run: |
@@ -62,44 +82,40 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
-            python3 tests/emulator_b15.py || touch legacy-smoke-failed
+            python3 tests/coexistence.py prepare
+            BUDDY_TEST_PACKAGE=com.vijay.joyride.standalone python3 tests/emulator_b15.py || touch legacy-smoke-failed
             adb install -r tests/fixtures/build/outputs/apk/notebook/debug/fixtures-notebook-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/notebookextra/debug/fixtures-notebookextra-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/protectedwindow/debug/fixtures-protectedwindow-debug.apk
             adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             # Disposable emulator only: grant the app's existing manifest permissions for the synthetic lifecycle test.
-            adb shell pm grant com.vijay.joyride android.permission.RECORD_AUDIO
-            adb shell pm grant com.vijay.joyride android.permission.POST_NOTIFICATIONS
-            adb shell am instrument -w -r com.vijay.joyride.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
-            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 31 (not ASR, not physical)' launch-regression.txt
+            adb shell pm grant com.vijay.joyride.standalone android.permission.RECORD_AUDIO
+            adb shell pm grant com.vijay.joyride.standalone android.permission.POST_NOTIFICATIONS
+            adb shell am instrument -w -r com.vijay.joyride.standalone.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 40 (not ASR, not physical)' launch-regression.txt
             grep -F 'Synthetic TTS active before cutoff: true' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
             test ! -f legacy-smoke-failed
-      - name: Verify tested APK and installed-candidate signer compatibility
-        # Never publish a mismatched in-place update. No signing key is exposed.
-        id: candidate
+            python3 tests/coexistence.py verify > coexistence.txt && cat coexistence.txt
+            grep -F 'COEXISTENCE PASSED:' coexistence.txt
+      - name: Verify and name only the tested standalone APK
+        # Distinct application ID; this is not an in-place update of old Buddy.
         run: |
+          set -euo pipefail
           test ! -f legacy-smoke-failed
+          grep -F 'COEXISTENCE PASSED:' coexistence.txt
           cmp Buddy-B20-debug.apk app/build/outputs/apk/debug/app-debug.apk
           cp Buddy-B20-debug.apk Buddy.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk | tee candidate-signature.txt
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Buddy.apk | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:)"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Buddy.apk | tee candidate-badging.txt
+          grep "^package: name='com.vijay.joyride.standalone' versionCode='23'" candidate-badging.txt
+          grep -Fx "application-label:'Buddy Test'" candidate-badging.txt
           echo "Candidate source SHA: $GITHUB_SHA"
           sha256sum Buddy.apk | tee candidate-sha256.txt
-          expected='1481c149a3e45124bf1dd53dabc59123e977de523115d63896e6229a70b6c274'
-          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' candidate-signature.txt)
-          echo "Installed candidate signer: $expected"
-          if [ "$actual" = "$expected" ]; then
-            echo "compatible=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "compatible=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::APK signer does not match installed candidate. Not publishing an incompatible update."
-          fi
-      - name: Upload only the tested compatible Buddy APK
-        if: steps.candidate.outputs.compatible == 'true'
+      - name: Upload only the exact tested standalone Buddy APK
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-test-APK
+          name: Buddy-standalone-test-APK
           path: Buddy.apk
           if-no-files-found: error
       - name: Save emulator screenshot
@@ -113,6 +129,12 @@ jobs:
             build-signature.txt
             candidate-signature.txt
             candidate-sha256.txt
+            candidate-badging.txt
+            old-signature.txt
+            old-permissions.txt
+            candidate-permissions.txt
+            coexistence.txt
           if-no-files-found: ignore
+
 
 

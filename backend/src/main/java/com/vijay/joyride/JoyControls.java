@@ -100,7 +100,10 @@ public final class JoyControls extends AccessibilityService {
         checkingLaunch=true;
         long seq=++launchSequence;
         reactVoice(BuddyFaceView.Mood.WORK,"Opening "+target.label,0);
-        if(BuddyListenService.instance!=null)BuddyListenService.instance.voiceStage("Opening "+target.label,false);
+        if(BuddyListenService.instance!=null){
+            BuddyListenService.instance.markDiagnostic(BuddyListenService.Diagnostic.LAUNCH_ACCEPTED);
+            BuddyListenService.instance.voiceStage("Opening "+target.label,false);
+        }
         // Leave a visible WORK frame before launching. Recheck safety and the
         // cancellation generation before the actual Android activity request.
         handler.postDelayed(()->{
@@ -114,6 +117,10 @@ public final class JoyControls extends AccessibilityService {
             final String source=rootPackage();
             if(!AppLauncher.open(this,target)){
                 checkingLaunch=false;voiceLaunchStatus(false,"Android did not accept the app launch.");return;
+            }
+            if(BuddyListenService.instance!=null){
+                BuddyListenService.instance.markDiagnostic(BuddyListenService.Diagnostic.LAUNCH_REQUESTED);
+                BuddyListenService.instance.voiceStage("Launch requested • verifying foreground",false);
             }
             launchReceipt=target;receiptSource=source;
             receiptDeadline=SystemClock.elapsedRealtime()+3500;
@@ -168,7 +175,10 @@ public final class JoyControls extends AccessibilityService {
         if(!speechAllowed()||paused)return;
         voiceQuietUntil=SystemClock.elapsedRealtime()+800;
         reactVoice(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
-        if(BuddyListenService.instance!=null)BuddyListenService.instance.voiceStage(message,true);
+        if(BuddyListenService.instance!=null){
+            BuddyListenService.instance.markDiagnostic(ok?BuddyListenService.Diagnostic.FOREGROUND_VERIFIED:BuddyListenService.Diagnostic.REJECTED);
+            BuddyListenService.instance.voiceStage(message,true);
+        }
         speakStatus(message);
     }
     void voiceCommand(String raw){
@@ -337,7 +347,7 @@ public final class JoyControls extends AccessibilityService {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT);
-        overlayParams.setTitle("BuddyCursor");
+        overlayParams.setTitle("BuddyTestCursor");
         overlayParams.gravity = Gravity.TOP | Gravity.LEFT;
         android.graphics.Rect screen=wm.getCurrentWindowMetrics().getBounds();
         overlayParams.x = Math.max(0,screen.width()-size-dp(7));
@@ -664,5 +674,6 @@ public final class JoyControls extends AccessibilityService {
         super.onDestroy();
     }
 }
+
 
 

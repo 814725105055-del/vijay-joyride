@@ -59,7 +59,7 @@ public final class MainActivity extends Activity {
         });
         LinearLayout hero=new LinearLayout(this);hero.setOrientation(LinearLayout.HORIZONTAL);hero.setGravity(Gravity.CENTER_VERTICAL);
         avatar=new BuddyFaceView(this);hero.addView(avatar,new LinearLayout.LayoutParams(dp(58),dp(58)));
-        TextView heading=new TextView(this);heading.setText("Buddy");heading.setTextColor(INK);heading.setTextSize(30);heading.setTypeface(null,android.graphics.Typeface.BOLD);
+        TextView heading=new TextView(this);heading.setText("Buddy Test");heading.setTextColor(INK);heading.setTextSize(30);heading.setTypeface(null,android.graphics.Typeface.BOLD);
         hero.addView(heading);main.addView(hero);
         label(main,"Ready to help • உன் உதவியாளர்",15,MUTED);
         button(main,"Start Buddy",this::startHandsFree);
@@ -203,7 +203,7 @@ public final class MainActivity extends Activity {
     private void startHandsFree(){
         if(JoyControls.instance==null){
             new AlertDialog.Builder(this).setTitle("Vijay, Accessibility permission needed")
-                .setMessage("Enable Buddy controls manually for app navigation, typing and explicitly requested messages.")
+                .setMessage("Enable Buddy Test Controls manually. Stop the old Buddy listener first; this separate test does not change the old app or Gemini.")
                 .setPositiveButton("Open settings",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).setNegativeButton("Cancel",null).show();return;
         }
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
@@ -213,7 +213,7 @@ public final class MainActivity extends Activity {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},47);return;
         }
         if(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("handsfree_offline_chosen",false)){startHandsFreeService(false);return;}
-        new AlertDialog.Builder(this).setTitle("Enable Buddy?")
+        new AlertDialog.Builder(this).setTitle("Enable Buddy Test?")
             .setMessage("Offline first. If Tamil is unavailable, Buddy tries English India and US. Optional system speech fallback may send microphone audio to the selected speech provider over the internet. It is never enabled automatically. The microphone notification stays visible.")
             .setPositiveButton("Offline only",(d,w)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("handsfree_offline_chosen",true).apply();startHandsFreeService(false);})
             .setNeutralButton("Allow online fallback",(d,w)->startHandsFreeService(true))
@@ -614,4 +614,5 @@ public final class MainActivity extends Activity {
         super.onDestroy();
     }
 }
+
 

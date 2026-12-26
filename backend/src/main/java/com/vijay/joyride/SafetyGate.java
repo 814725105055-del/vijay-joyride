@@ -6,6 +6,10 @@ import android.net.Uri;
 
 final class SafetyGate {
     static boolean blockedApp(Context c,String pkg,String label) {
+        // The independent test package must not open, capture or control the old app.
+        // Identity is checked before PackageManager or any screen content.
+        if(("com.vijay.joyride".equals(pkg)||"com.vijay.joyride.standalone".equals(pkg))
+            &&!pkg.equals(c.getPackageName()))return true;
         if(AppSafety.financial(pkg,label))return true;
         try {
             PackageManager pm=c.getPackageManager();
@@ -23,3 +27,4 @@ final class SafetyGate {
         return blockedApp(c,pkg,"")||browser(c,pkg);
     }
 }
+
