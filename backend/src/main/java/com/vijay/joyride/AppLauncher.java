@@ -61,6 +61,23 @@ final class AppLauncher {
             return new Entry(label,pkg,activity.name);
         }catch(PackageManager.NameNotFoundException|RuntimeException e){return null;}
     }
+    static List<Entry> findForVoice(Context context,String query){
+        String q=normalized(alias(query));
+        if(q.isEmpty()||AppSafety.financial("",query))return Collections.emptyList();
+        String known=knownPackage(query);
+        if(known!=null){
+            Entry target=resolveKnown(context,known);
+            if(target!=null)return Collections.singletonList(target);
+            // Never substitute a similarly named assistant. Other OEM apps
+            // may use different packages, and still require an exact label.
+            if(known.equals("com.google.android.apps.bard")||known.equals("com.openai.chatgpt"))return Collections.emptyList();
+        }
+        ArrayList<Entry> exact=new ArrayList<>();
+        for(Entry e:find(context,query)){
+            if(normalized(e.label).equals(q)||normalized(e.packageName).equals(q))exact.add(e);
+        }
+        return exact;
+    }
     static List<Entry> find(Context context,String query){
         if(AppSafety.financial("",query))return Collections.emptyList();
         Entry fast=resolveKnown(context,knownPackage(query));
@@ -96,4 +113,5 @@ final class AppLauncher {
         try {context.startActivity(i);return true;}catch(ActivityNotFoundException|SecurityException ex){return false;}
     }
 }
+
 

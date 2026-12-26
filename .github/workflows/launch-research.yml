@@ -71,21 +71,32 @@ jobs:
             adb shell pm grant com.vijay.joyride android.permission.RECORD_AUDIO
             adb shell pm grant com.vijay.joyride android.permission.POST_NOTIFICATIONS
             adb shell am instrument -w -r com.vijay.joyride.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
-            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 19 (not ASR, not physical)' launch-regression.txt
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 29 (not ASR, not physical)' launch-regression.txt
             grep -F 'Synthetic TTS active before cutoff: true' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
             test ! -f legacy-smoke-failed
-      - name: Prepare the single emulator-qualified test APK
-        # Runs only after every host and emulator gate above succeeds.
+      - name: Verify tested APK and installed-candidate signer compatibility
+        # Never publish a mismatched in-place update. No signing key is exposed.
+        id: candidate
         run: |
           test ! -f legacy-smoke-failed
           cmp Buddy-B20-debug.apk app/build/outputs/apk/debug/app-debug.apk
           cp Buddy-B20-debug.apk Buddy.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk | tee candidate-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Buddy.apk | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:)"
           echo "Candidate source SHA: $GITHUB_SHA"
-          sha256sum Buddy.apk
-      - name: Upload only the tested Buddy APK
+          sha256sum Buddy.apk | tee candidate-sha256.txt
+          expected='1481c149a3e45124bf1dd53dabc59123e977de523115d63896e6229a70b6c274'
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' candidate-signature.txt)
+          echo "Installed candidate signer: $expected"
+          if [ "$actual" = "$expected" ]; then
+            echo "compatible=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "compatible=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::APK signer does not match installed candidate. Not publishing an incompatible update."
+          fi
+      - name: Upload only the tested compatible Buddy APK
+        if: steps.candidate.outputs.compatible == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Buddy-test-APK
@@ -99,5 +110,8 @@ jobs:
           path: |
             Buddy-B20-emulator.png
             launch-regression.txt
+            candidate-signature.txt
+            candidate-sha256.txt
           if-no-files-found: ignore
+
 

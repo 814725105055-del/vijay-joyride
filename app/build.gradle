@@ -6,8 +6,8 @@ android {
         applicationId 'com.vijay.joyride'
         minSdk 30
         targetSdk 35
-        versionCode 21
-        versionName '20.1.0-launch-research'
+        versionCode 22
+        versionName '20.2.0-launch-research'
         testInstrumentationRunner 'com.vijay.joyride.LaunchRegression'
     }
     sourceSets {
@@ -21,4 +21,5 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 }
+
 

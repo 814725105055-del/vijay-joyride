@@ -35,7 +35,24 @@ public class WakeCommandTest {
         String[] notLaunch={"Buddy call 1234567890","Buddy message Test Person saying Hi","Buddy type: Hi","Hey Buddy click: Send","Buddy email: Hi","Buddy scroll down","Buddy search Google for example","Buddy explain Android","Buddy is my friend","Buddy go home"};
         for(String s:notLaunch){String cmd=WakeCommand.extract(s,false);if(cmd==null||WakeCommand.launchOnly(BuddyCommand.parse(cmd)))throw new AssertionError("unexpected hands-free launch: "+s);}
         System.out.println("Synthetic holdout: 20/20 no-wake negatives, 10/10 non-launch commands refused by launch-only policy (text, not audio).");
+        String[][] explicit={
+            {"WhatsApp open பண்ணு","WhatsApp"},{"open WhatsApp","WhatsApp"},
+            {"WhatsApp open pannu","WhatsApp"},{"வாட்ஸ்அப் ஓபன் பண்ணு","WhatsApp"},
+            {"ஓபன் பண்ணு யூடியூப்","YouTube"},{"Sample Notebook open பண்ணு","Sample Notebook"},
+            {"open Sample Notebook Extra","Sample Notebook Extra"},{"open Gemini","Gemini"},
+            {"ஜெமினி திற","Gemini"},{"please open Google","Google"},
+            {"Settings open pannunga","Settings"},{"open WhatsApp Business","WhatsApp Business"}
+        };
+        for(String[] sample:explicit)eq(WakeCommand.explicitApp(sample[0]),sample[1]);
+        String[] rejected={"Gemini","Google","WhatsApp","ask Gemini to open WhatsApp","Gemini search Google",
+            "do not open WhatsApp","don't open Gemini","open Gemini வேண்டாம்","open GPay","open Sample Bank",
+            "open PhonePe","open Net Banking","open Gemini; send money","message Test Person saying Hi",
+            "call Test Person","type: Hi","open","open Google and send money","open Google pay",
+            "open Gemini? call Test Person","stop listening","go home"};
+        for(String command:rejected)eq(WakeCommand.explicitApp(command),null);
+        System.out.println("Explicit launch grammar: "+explicit.length+"/"+explicit.length+" positive, "+rejected.length+"/"+rejected.length+" negative examples (text, not ASR).");
         long start=System.nanoTime();for(int i=0;i<10000;i++){WakeCommand.extract("Hey Buddy open WhatsApp",false);BuddyCommand.parse("open WhatsApp");}
         System.out.printf("Wake/message, mixed-script launch, stop and negative transcript tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e10);
     }
 }
+

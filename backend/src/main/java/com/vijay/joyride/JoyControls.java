@@ -20,6 +20,11 @@ public final class JoyControls extends AccessibilityService {
     private int workCount;
     private long workWindow;
     private long moodStamp;
+    // A finite visual-only pulse around the user's chosen rest position.
+    private int anchorX,anchorY;
+    private boolean pointerDown,voiceMotionActive;
+    private long motionStamp;
+    private Runnable motionFrame;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean paused;
     private android.speech.tts.TextToSpeech statusTts;
@@ -65,17 +70,70 @@ public final class JoyControls extends AccessibilityService {
         if(voiceBusy()||!voiceAllowed()||AppSafety.sensitiveText(name)||AppSafety.sensitiveText(body))return false;
         whatsapp.start(name,body);return true;
     }
-    /** Launch-only policy shared by the final-transcript router and synthetic tests. */
+    /** Final speech launches only; do not forward to the general assistant/router. */
     void launchFromTranscript(String cmd){
-        if(!speechAllowed()||paused)return;
-        BuddyCommand parsed=BuddyCommand.parse(GeneralVoice.clean(cmd));
+        if(!speechAllowed()||paused||checkingLaunch)return;
         if(AppSafety.sensitiveText(cmd)||PaymentDraft.looksLikePayment(cmd)){
-            voiceStatus(false,"Banking and payments excluded.");
-        }else if(WakeCommand.launchOnly(parsed)){
-            voiceCommand(cmd);
-        }else{
-            voiceStatus(false,"Basic hands-free mode supports opening apps only.");
+            voiceLaunchStatus(false,"Banking and payments are excluded.");
+            return;
         }
+        String targetName=WakeCommand.explicitApp(cmd);
+        if(targetName==null){
+            voiceLaunchStatus(false,"Voice heard. Say Buddy, open an exact app name. Nothing opened.");
+            return;
+        }
+        List<AppLauncher.Entry> matches=AppLauncher.findForVoice(this,targetName);
+        if(matches.size()!=1){
+            voiceLaunchStatus(false,"No unique exact app found. Say its full installed name. Nothing opened.");
+            return;
+        }
+        AppLauncher.Entry target=matches.get(0);
+        if(SafetyGate.screenBlocked(this,target.packageName)||PrivacyPolicy.credentials(target.label)||AppSafety.sensitiveText(target.label)){
+            voiceLaunchStatus(false,"Protected app excluded. Nothing opened.");
+            return;
+        }
+        checkingLaunch=true;
+        long seq=++launchSequence;
+        reactVoice(BuddyFaceView.Mood.WORK,"Opening "+target.label,0);
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.voiceStage("Opening "+target.label,false);
+        // Leave a visible WORK frame before launching. Recheck safety and the
+        // cancellation generation before the actual Android activity request.
+        handler.postDelayed(()->{
+            if(seq!=launchSequence)return;
+            if(!speechAllowed()||paused){
+                if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+                cancelVoiceWork();
+                if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
+                return;
+            }
+            if(!AppLauncher.open(this,target)){
+                checkingLaunch=false;voiceLaunchStatus(false,"Android did not accept the app launch.");return;
+            }
+            verifyVoiceLaunch(seq,target,SystemClock.elapsedRealtime()+3500);
+        },320);
+    }
+    private void verifyVoiceLaunch(long seq,AppLauncher.Entry target,long deadline){
+        if(seq!=launchSequence)return;
+        if(!speechAllowed()||paused){
+                if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+                cancelVoiceWork();
+                if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
+                return;
+            }
+        if(target.packageName.equals(rootPackage())){
+            checkingLaunch=false;voiceLaunchStatus(true,"Opened "+target.label+".");return;
+        }
+        if(SystemClock.elapsedRealtime()>deadline){
+            checkingLaunch=false;voiceLaunchStatus(false,"Launch requested, but target foreground not verified.");return;
+        }
+        handler.postDelayed(()->verifyVoiceLaunch(seq,target,deadline),100);
+    }
+    private void voiceLaunchStatus(boolean ok,String message){
+        if(!speechAllowed()||paused)return;
+        voiceQuietUntil=SystemClock.elapsedRealtime()+800;
+        reactVoice(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.voiceStage(message,true);
+        speakStatus(message);
     }
     void voiceCommand(String raw){
         if(!voiceAllowed()||passwordVisible()||paused||checkingLaunch||(whatsapp.active()||instagram.active()))return;
@@ -184,6 +242,7 @@ public final class JoyControls extends AccessibilityService {
         ++launchSequence;checkingLaunch=false;++moodStamp;voiceQuietUntil=0;
         handler.removeCallbacksAndMessages(null);
         whatsapp.cancel();instagram.cancel();cancelTravel();stopStatusSpeech();
+        cancelVoiceMotion(true);pointerDown=false;
         Session.clearVoiceToken();Session.clearAction();Session.clearCapture();
         ScheduledMessageReceiver.cancel(this);
         updateOverlay();
@@ -199,7 +258,13 @@ public final class JoyControls extends AccessibilityService {
         String active=rootPackage();
         if(!protectedPackage(active)&&active.equals(eventPackage)){
             protectedWindow=false;
-            if(overlay!=null&&!paused)overlay.setVisibility(View.VISIBLE);
+            boolean safe=speechAllowed();
+            if(!safe){
+                if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+                cancelVoiceWork();
+            }else if(overlay!=null&&!paused){
+                if(overlay.getVisibility()!=View.VISIBLE){moveTo(anchorX,anchorY);overlay.setVisibility(View.VISIBLE);}
+            }
             if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
         }else if(retries>0){
             // A state event can precede the root switch. Stay closed while waiting.
@@ -213,7 +278,7 @@ public final class JoyControls extends AccessibilityService {
     }
     void showOverlay() {
         paused = false;
-        if (overlay != null || wm == null) { if(overlay!=null)overlay.setVisibility(voiceAllowed()?View.VISIBLE:View.INVISIBLE);updateOverlay(); return; }
+        if (overlay != null || wm == null) { if(overlay!=null)overlay.setVisibility(speechAllowed()?View.VISIBLE:View.INVISIBLE);updateOverlay(); return; }
         overlay = new BuddyFaceView(this);
         overlay.setFloating(true);
         overlay.setClickable(true);
@@ -240,6 +305,7 @@ public final class JoyControls extends AccessibilityService {
         android.graphics.Rect screen=wm.getCurrentWindowMetrics().getBounds();
         overlayParams.x = Math.max(0,screen.width()-size-dp(7));
         overlayParams.y = Math.max(0,screen.height()/2-size/2);
+        anchorX=overlayParams.x;anchorY=overlayParams.y;
         final int slop=ViewConfiguration.get(this).getScaledTouchSlop();
         overlay.setOnTouchListener(new View.OnTouchListener(){
             float x,y; int sx,sy; boolean dragging,held,active;
@@ -251,30 +317,40 @@ public final class JoyControls extends AccessibilityService {
                 if(executing){handler.removeCallbacks(hold);active=false;cancelTravel();Session.clearAction();updateOverlay();toast("Action cancelled.");return true;}
                 switch(e.getActionMasked()){
                     case MotionEvent.ACTION_DOWN:
+                        if(!speechAllowed())return true;
+                        cancelVoiceMotion(false);pointerDown=true;
                         x=e.getRawX();y=e.getRawY();sx=overlayParams.x;sy=overlayParams.y;
                         dragging=false;held=false;active=true;handler.postDelayed(hold,ViewConfiguration.getLongPressTimeout());return true;
                     case MotionEvent.ACTION_MOVE:
-                        if(!active||held)return true;
+                        if(!active||held||!pointerDown||!speechAllowed())return true;
                         float dx=e.getRawX()-x,dy=e.getRawY()-y;
                         if(!dragging&&Math.hypot(dx,dy)>slop){dragging=true;handler.removeCallbacks(hold);}
                         if(dragging)moveTo(sx+Math.round(dx),sy+Math.round(dy));return true;
                     case MotionEvent.ACTION_UP:
                         handler.removeCallbacks(hold);
-                        if(active&&!dragging&&!held)v.performClick();
-                        active=false;return true;
+                        if(active&&pointerDown&&speechAllowed()){
+                            if(dragging){anchorX=overlayParams.x;anchorY=overlayParams.y;}
+                            else if(!held){moveTo(anchorX,anchorY);v.performClick();}
+                        }
+                        pointerDown=false;active=false;return true;
                     case MotionEvent.ACTION_CANCEL:
-                        handler.removeCallbacks(hold);active=false;return true;
+                        handler.removeCallbacks(hold);pointerDown=false;active=false;
+                        if(speechAllowed())moveTo(anchorX,anchorY);
+                        return true;
                     default:return true;
                 }
             }
         });
-        try { overlay.setVisibility(voiceAllowed()?View.VISIBLE:View.INVISIBLE);wm.addView(overlay, overlayParams); updateOverlay(); }
+        try { overlay.setVisibility(speechAllowed()?View.VISIBLE:View.INVISIBLE);wm.addView(overlay, overlayParams); updateOverlay(); }
         catch (RuntimeException e) { overlay = null; overlayParams=null; toast("Cannot display Buddy icon."); }
     }
     private int cursorSize(){return Math.max(44,Math.min(100,getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("cursor_size",60)));}
     void applyCursorSize(){
         if(overlay==null||overlayParams==null)return;
-        int size=dp(cursorSize());overlayParams.width=size;overlayParams.height=size;moveTo(overlayParams.x,overlayParams.y);
+        if(!speechAllowed())return;
+        cancelVoiceMotion(true);
+        int size=dp(cursorSize());overlayParams.width=size;overlayParams.height=size;moveTo(anchorX,anchorY);
+        anchorX=overlayParams.x;anchorY=overlayParams.y;
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void moveTo(int x,int y){
@@ -284,12 +360,56 @@ public final class JoyControls extends AccessibilityService {
         overlayParams.y=Math.max(0,Math.min(y,Math.max(0,b.height()-overlayParams.height-dp(28))));
         try{wm.updateViewLayout(overlay,overlayParams);}catch(RuntimeException ignored){}
     }
+    private void cancelVoiceMotion(boolean restore){
+        ++motionStamp;
+        if(motionFrame!=null){handler.removeCallbacks(motionFrame);motionFrame=null;}
+        if(restore&&voiceMotionActive&&!pointerDown&&overlay!=null&&overlay.isShown()&&speechAllowed())
+            moveTo(anchorX,anchorY);
+        voiceMotionActive=false;
+    }
+    private void animateVoiceMotion(BuddyFaceView.Mood mood){
+        if(pointerDown||executing||overlay==null||!overlay.isShown()||!speechAllowed())return;
+        cancelVoiceMotion(false);
+        long stamp=++motionStamp;
+        voiceMotionActive=true;
+        // Move inward from the nearest edge (no tap, gesture, or UI navigation).
+        int direction=anchorX>wm.getCurrentWindowMetrics().getBounds().width()/2?-1:1;
+        int amplitude=dp(mood==BuddyFaceView.Mood.WORK?30:20);
+        long duration=mood==BuddyFaceView.Mood.WORK?650:500;
+        long start=SystemClock.uptimeMillis();
+        motionFrame=new Runnable(){
+            @Override public void run(){
+                if(stamp!=motionStamp)return;
+                if(!speechAllowed()){
+                    if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
+                    cancelVoiceWork();
+                    if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
+                    return;
+                }
+                if(pointerDown||executing||overlay==null||!overlay.isShown()){
+                    cancelVoiceMotion(false);return;
+                }
+                double t=Math.min(1,(SystemClock.uptimeMillis()-start)/(double)duration);
+                double pulse=Math.sin(Math.PI*t);
+                moveTo(anchorX+direction*(int)Math.round(amplitude*pulse),anchorY-(int)Math.round(dp(10)*pulse));
+                if(t<1)handler.postDelayed(this,65);
+                else{motionFrame=null;voiceMotionActive=false;}
+            }
+        };
+        handler.post(motionFrame);
+    }
+    void reactVoice(BuddyFaceView.Mood mood,String status,long millis){
+        if(!speechAllowed()||paused)return;
+        react(mood,status,millis);
+        animateVoiceMotion(mood);
+    }
     private void cancelTravel(){
         if(travel!=null){travel.removeAllListeners();travel.cancel();travel=null;}
         executing=false;
     }
     private void travelTo(android.graphics.Rect bounds,Runnable finished){
         if(overlay==null||overlayParams==null){executing=false;toast("Buddy icon unavailable. Nothing done.");return;}
+        cancelVoiceMotion(false);
         final int sx=overlayParams.x,sy=overlayParams.y;
         // Align the visible cursor's center with the real accessibility node.
         final int dx=bounds.centerX()-overlayParams.width/2,dy=bounds.centerY()-overlayParams.height/2;
@@ -309,12 +429,14 @@ public final class JoyControls extends AccessibilityService {
     }
     void updateOverlay() {
         if (overlay == null || executing) return;
+        cancelVoiceMotion(true);
         if (Session.pending != null && SystemClock.elapsedRealtime() > Session.expiresAt) Session.clearAction();
         ++moodStamp;
         overlay.setMood(Session.pending==null?BuddyFaceView.Mood.IDLE:BuddyFaceView.Mood.READY,
             Session.pending==null?"Buddy • tap to talk • drag to move • hold to pause":"Buddy • tap to run approved action");
     }
     private void removeOverlay() {
+        cancelVoiceMotion(false);pointerDown=false;
         if (overlay != null) {
             try { wm.removeViewImmediate(overlay); } catch (RuntimeException ignored) {}
             overlay = null; overlayParams=null;
@@ -499,4 +621,5 @@ public final class JoyControls extends AccessibilityService {
         super.onDestroy();
     }
 }
+
 

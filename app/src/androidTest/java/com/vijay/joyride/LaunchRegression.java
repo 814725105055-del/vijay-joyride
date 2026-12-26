@@ -81,6 +81,26 @@ public final class LaunchRegression extends Instrumentation {
         Field f=JoyControls.class.getDeclaredField("overlay");f.setAccessible(true);
         View v=(View)f.get(c);return v!=null&&v.isShown();
     }
+    private int[] overlayPosition()throws Exception{
+        Field f=JoyControls.class.getDeclaredField("overlay");f.setAccessible(true);
+        View v=(View)f.get(JoyControls.instance);
+        if(v==null)throw new AssertionError("Overlay absent");
+        int[] xy=new int[2];v.getLocationOnScreen(xy);return xy;
+    }
+    private int[] overlayLayout()throws Exception{
+        Field f=JoyControls.class.getDeclaredField("overlayParams");f.setAccessible(true);
+        android.view.WindowManager.LayoutParams p=(android.view.WindowManager.LayoutParams)f.get(JoyControls.instance);
+        return new int[]{p.x,p.y};
+    }
+    private boolean moved(int[] anchor)throws Exception{
+        int[] pos=overlayPosition();
+        int min=Math.round(5*getTargetContext().getResources().getDisplayMetrics().density);
+        return Math.abs(pos[0]-anchor[0])+Math.abs(pos[1]-anchor[1])>=min;
+    }
+    private boolean motionActive()throws Exception{
+        Field f=JoyControls.class.getDeclaredField("voiceMotionActive");f.setAccessible(true);
+        return f.getBoolean(JoyControls.instance);
+    }
     private void inject(String transcript)throws Exception{
         waitFor("synthetic recognizer ready",()->fake.active);
         main(()->{fake.finalText(transcript);return null;});
@@ -137,20 +157,45 @@ public final class LaunchRegression extends Instrumentation {
             return entries.size()==1&&NOTE.equals(entries.get(0).packageName);
         }));
         check("shared partial label ambiguous",main(()->AppLauncher.find(JoyControls.instance,"Sample Note").size()==2));
+        check("voice exact lookup refuses both shared and unique partial labels",main(()->AppLauncher.findForVoice(JoyControls.instance,"Sample Note").isEmpty()&&AppLauncher.findForVoice(JoyControls.instance,"Notebook Extra").isEmpty()));
         check("protected fixture cannot be resolved",main(()->AppLauncher.find(JoyControls.instance,"Sample Bank").isEmpty()));
+        // A real drag on the synthetic fixture moves the user's rest point.
+        int[] beforeDrag=main(()->overlayPosition());
+        int[] center=main(()->{
+            Field field=JoyControls.class.getDeclaredField("overlay");field.setAccessible(true);
+            View view=(View)field.get(JoyControls.instance);
+            int[] xy=overlayPosition();return new int[]{xy[0]+view.getWidth()/2,xy[1]+view.getHeight()/2};
+        });
+        shell("input swipe "+center[0]+" "+center[1]+" "+(center[0]-65)+" "+(center[1]+40)+" 350");
+        waitFor("user drag actually moved cursor",()->!Arrays.equals(beforeDrag,overlayPosition()));
+        final int[] dragged=main(()->overlayPosition());
+        Thread.sleep(350);
+        check("user drag sets stable resting position",main(()->Arrays.equals(dragged,overlayPosition())));
         startListening(true);
         check("single visible Start with offline setup enabled real service and synthetic recognizer; app backgrounded",true);
         inject("open Sample Notebook");
         Thread.sleep(500);
         check("no-wake transcript cannot launch",main(()->EXTRA.equals(foreground())));
         waitFor("mock ready for wake",()->fake.active);
+        final int[] anchor=main(()->overlayPosition());
         long wakeAt=SystemClock.elapsedRealtime();
         inject("Buddy");
         waitFor("visible listening state",()->"Buddy listening".equals(faceDescription())&&visible());
         Bundle latency=new Bundle();latency.putString("stream","FINAL TEXT to observed listening-state latency: "+(SystemClock.elapsedRealtime()-wakeAt)+" ms (synthetic, not acoustic)\n");sendStatus(0,latency);
+        waitFor("actual overlay moved on listening",()->visible()&&moved(anchor));
+        check("wake physically moved overlay window on emulator",true);
         inject("Sample Notebook open பண்ணு");
+        waitFor("working state",()->faceDescription().startsWith("Opening ")&&visible());
+        waitFor("working overlay movement",()->moved(anchor)&&visible());
+        check("working state visibly moved overlay before Android activity request",true);
         waitFor("injected launch observed",()->NOTE.equals(foreground()));
         check("wake plus armed mixed-script followup opened exact discovered package",true);
+        waitFor("observed foreground success state",()->faceDescription().equals("Opened Sample Notebook.")&&visible());
+        waitFor("result overlay movement",()->faceDescription().equals("Opened Sample Notebook.")&&moved(anchor)&&visible());
+        check("verified foreground shown in moving result state",true);
+        waitFor("idle stable anchor",()->faceDescription().startsWith("Buddy •")&&Arrays.equals(anchor,overlayPosition()));
+        Thread.sleep(250);
+        check("result returned to idle without overlay drift",main(()->Arrays.equals(anchor,overlayPosition())&&!motionActive()));
         Thread.sleep(2500);
         inject("Buddy open Sample Notebook Extra");
         waitFor("second injected launch observed",()->EXTRA.equals(foreground()));
@@ -159,6 +204,23 @@ public final class LaunchRegression extends Instrumentation {
         inject("Buddy open Sample Note");
         Thread.sleep(2500);
         check("ambiguous app did not change foreground",main(()->EXTRA.equals(foreground())));
+        inject("Buddy Gemini");
+        Thread.sleep(2500);
+        check("bare assistant name is not an explicit launch",main(()->EXTRA.equals(foreground())));
+        // Exercise the actual wake route and externally enter a protected fixture
+        // while the visual motion is live. No financial account or content.
+        inject("Buddy");
+        waitFor("live wake motion",()->motionActive()&&moved(anchor)&&visible());
+        openFixture(BANK);
+        waitFor("motion and overlay cut off",()->!motionActive()&&!visible()&&!fake.active);
+        final int[] cut=main(()->overlayLayout());
+        Thread.sleep(450);
+        check("protected switch cut off live wake motion; no later layout movement",main(()->!visible()&&!motionActive()&&Arrays.equals(cut,overlayLayout())));
+        openFixture(EXTRA);
+        waitFor("safe return at rest anchor",()->visible()&&Arrays.equals(anchor,overlayPosition())&&!motionActive()&&fake.active);
+        inject("open Sample Notebook");
+        Thread.sleep(500);
+        check("protected exit did not rearm old wake or replay motion",main(()->EXTRA.equals(foreground())&&Arrays.equals(anchor,overlayPosition())&&!motionActive()));
         waitFor("safe extra fixture",()->JoyControls.instance.voiceScreenAllowed());
         // Same approved-action method as the overlay tap. Only the synthetic field is touched.
         main(()->{
@@ -221,10 +283,16 @@ public final class LaunchRegression extends Instrumentation {
             return Session.pending==null&&!Session.fresh()&&(field==null||!"NO REPLAY".equals(String.valueOf(field.getText())));
         }));
         check("stale recognition callback did not replay app launch",main(()->EXTRA.equals(foreground())));
+        inject("Buddy");
+        waitFor("wake motion before spoken stop",()->motionActive()&&visible()&&moved(anchor));
+        waitFor("armed followup recognizer ready",()->fake.active);
         RecognitionListener afterStop=main(()->fake.listener);
         inject("Buddy வேண்டாம்");
         waitFor("spoken Tamil stop stops service",()->BuddyListenService.instance==null&&!fake.active);
         check("Tamil spoken stop ended service and synthetic recognition",true);
+        waitFor("stop returned to rest anchor",()->!motionActive()&&Arrays.equals(anchor,overlayPosition()));
+        Thread.sleep(450);
+        check("spoken stop cancelled visual motion without replay",main(()->!motionActive()&&Arrays.equals(anchor,overlayPosition())));
         main(()->{FakeEngines.deliver(afterStop,"Buddy open Sample Notebook");return null;});
         Thread.sleep(500);
         check("stale callback after stop cannot launch",main(()->EXTRA.equals(foreground())));
@@ -241,3 +309,4 @@ public final class LaunchRegression extends Instrumentation {
         catch(Throwable t){result.putString("stream","SYNTHETIC REGRESSION FAILED: "+t+"\n");finish(0,result);}
     }
 }
+
