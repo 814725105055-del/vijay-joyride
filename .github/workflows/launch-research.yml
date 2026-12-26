@@ -71,9 +71,26 @@ jobs:
             adb shell pm grant com.vijay.joyride android.permission.RECORD_AUDIO
             adb shell pm grant com.vijay.joyride android.permission.POST_NOTIFICATIONS
             adb shell am instrument -w -r com.vijay.joyride.test/com.vijay.joyride.LaunchRegression | tee launch-regression.txt
-            grep -F 'SYNTHETIC REGRESSIONS PASSED:' launch-regression.txt
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=SYNTHETIC REGRESSIONS PASSED: 19 (not ASR, not physical)' launch-regression.txt
+            grep -F 'Synthetic TTS active before cutoff: true' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
             test ! -f legacy-smoke-failed
+      - name: Prepare the single emulator-qualified test APK
+        # Runs only after every host and emulator gate above succeeds.
+        run: |
+          test ! -f legacy-smoke-failed
+          cmp Buddy-B20-debug.apk app/build/outputs/apk/debug/app-debug.apk
+          cp Buddy-B20-debug.apk Buddy.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Buddy.apk | grep -E "^(package:|application-label:|sdkVersion:|targetSdkVersion:)"
+          echo "Candidate source SHA: $GITHUB_SHA"
+          sha256sum Buddy.apk
+      - name: Upload only the tested Buddy APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Buddy-test-APK
+          path: Buddy.apk
+          if-no-files-found: error
       - name: Save emulator screenshot
         if: always()
         uses: actions/upload-artifact@v4
