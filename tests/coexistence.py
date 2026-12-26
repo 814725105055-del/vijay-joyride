@@ -32,16 +32,60 @@ def installed_sha(package):
 def sha_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
-def package_state(package):
-    dump=shell("dumpsys package "+package)
-    version=re.search(r"\bversionCode=(\d+)",dump)
-    uid=re.search(r"\b(?:appId|userId)=(\d+)",dump)
-    assert version and uid, "Package state missing"
+def parse_package_state(package,listing,dump):
+    # Do not use the first versionCode or appId from a dumpsys query. The old
+    # name is a prefix of the test name, so parse the exact package section
+    # and exact package listing. Omitted runtime grant and explicit false
+    # both mean no permission grant; flags can be initialized lazily by OS.
+    listing=listing.splitlines()
+    uid_pattern=r"^package:"+re.escape(package)+r"\s+uid:(\d+)$"
+    matches=[re.fullmatch(uid_pattern,line.strip()) for line in listing]
+    uids=[int(m.group(1)) for m in matches if m]
+    assert len(uids)==1, ("Exact UID not found",package,uids)
+    headings=list(re.finditer(r"(?m)^\s*Package \[([^\]]+)\] \([^\n]+\):[ \t]*$",dump))
+    exact=[i for i,h in enumerate(headings) if h.group(1)==package]
+    assert len(exact)==1, ("Exact package state not found",package,[h.group(1) for h in headings])
+    i=exact[0]
+    section=dump[headings[i].end():headings[i+1].start() if i+1<len(headings) else len(dump)]
+    version=re.search(r"\bversionCode=(\d+)",section)
+    assert version, ("Exact version missing",package)
     grants={}
     for permission in PERMISSIONS:
-        m=re.search(r"android\.permission\."+permission+r": granted=(true|false)",dump)
-        grants[permission]=m.group(1) if m else "not_granted"
-    return {"version":int(version.group(1)), "uid":int(uid.group(1)), "grants":grants}
+        m=re.search(r"(?m)^\s*android\.permission\."+permission+r": granted=(true|false)",section)
+        grants[permission]=bool(m and m.group(1)=="true")
+    return {"version":int(version.group(1)), "uid":uids[0], "grants":grants}
+
+def package_state(package):
+    return parse_package_state(package,shell("pm list packages -U --user 0"),shell("dumpsys package "+package))
+
+def oracle_selftest():
+    listing="package:com.vijay.joyride.standalone uid:10002\npackage:com.vijay.joyride uid:10001"
+    after="""Packages:
+  Package [com.vijay.joyride.standalone] (ab12):
+    appId=10002
+    versionCode=23
+    runtime permissions:
+      android.permission.RECORD_AUDIO: granted=true, flags=[USER_SET]
+      android.permission.POST_NOTIFICATIONS: granted=true
+  Package [com.vijay.joyride] (cd34):
+    appId=10001
+    versionCode=21
+    runtime permissions:
+      android.permission.RECORD_AUDIO: granted=false
+"""
+    before="""Packages:
+  Package [com.vijay.joyride] (cd34):
+    appId=10001
+    versionCode=21
+"""
+    a=parse_package_state(OLD,listing,after)
+    b=parse_package_state(OLD,listing,before)
+    n=parse_package_state(NEW,listing,after)
+    assert a==b=={"version":21,"uid":10001,"grants":{p:False for p in PERMISSIONS}}
+    assert n["version"]==23 and n["uid"]==10002 and n["grants"]["RECORD_AUDIO"] and not n["grants"]["READ_CONTACTS"]
+    actual_grant=after.replace("android.permission.RECORD_AUDIO: granted=false","android.permission.RECORD_AUDIO: granted=true")
+    assert parse_package_state(OLD,listing,actual_grant)!=a
+    print("PASS: exact package oracle distinguishes prefix, missing/false denial, and real changed grant")
 
 def old_data():
     return {p:run_as(OLD,"sha256sum "+p).split()[0] for p in
@@ -71,13 +115,16 @@ def verify():
     before=json.loads(STATE.read_text())
     old=package_state(OLD)
     new=package_state(NEW)
-    assert old==before["state"] and old["version"]==21, "Old settings/permissions/version changed"
+    print("OLD EXACT PACKAGE STATE before:",json.dumps(before["state"],sort_keys=True))
+    print("OLD EXACT PACKAGE STATE after: ",json.dumps(old,sort_keys=True))
+    print("NEW EXACT PACKAGE STATE:       ",json.dumps(new,sort_keys=True))
+    assert old==before["state"] and old["version"]==21, "Old exact-package settings/permissions/version changed"
     assert old_data()==before["data"],"Old synthetic data/settings changed"
     assert installed_sha(OLD)==before["apk"]==OLD_SHA
     assert new["version"]==23 and new["uid"]!=old["uid"],"Standalone not independent"
     assert installed_sha(NEW)==sha_file("Buddy-B20-debug.apk"),"Installed stand-alone differs from tested APK"
-    assert new["grants"]["READ_CONTACTS"]!="true","No contacts grant permitted in this test"
-    assert new["grants"]["RECORD_AUDIO"]=="true" and new["grants"]["POST_NOTIFICATIONS"]=="true"
+    assert not new["grants"]["READ_CONTACTS"],"No contacts grant permitted in this test"
+    assert new["grants"]["RECORD_AUDIO"] and new["grants"]["POST_NOTIFICATIONS"]
     old_inactive()
     print("COEXISTENCE PASSED: both exact APKs installed, distinct UIDs, old data/settings and grants unchanged, no old process or service, new contact grant absent")
 
@@ -85,5 +132,7 @@ if sys.argv[1:]==["prepare"]:
     prepare()
 elif sys.argv[1:]==["verify"]:
     verify()
+elif sys.argv[1:]==["selftest"]:
+    oracle_selftest()
 else:
-    raise SystemExit("use prepare or verify only")
+    raise SystemExit("use prepare, verify, or selftest")
