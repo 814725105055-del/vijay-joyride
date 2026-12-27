@@ -121,7 +121,7 @@ def verify():
     assert old==before["state"] and old["version"]==21, "Old exact-package settings/permissions/version changed"
     assert old_data()==before["data"],"Old synthetic data/settings changed"
     assert installed_sha(OLD)==before["apk"]==OLD_SHA
-    assert new["version"]==23 and new["uid"]!=old["uid"],"Standalone not independent"
+    assert new["version"]==24 and new["uid"]!=old["uid"],"Standalone not independent"
     assert installed_sha(NEW)==sha_file("Buddy-B20-debug.apk"),"Installed stand-alone differs from tested APK"
     assert not new["grants"]["READ_CONTACTS"],"No contacts grant permitted in this test"
     assert new["grants"]["RECORD_AUDIO"] and new["grants"]["POST_NOTIFICATIONS"]

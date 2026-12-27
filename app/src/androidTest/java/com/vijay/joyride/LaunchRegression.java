@@ -200,6 +200,13 @@ public final class LaunchRegression extends Instrumentation {
         Thread.sleep(500);
         check("no-wake transcript cannot launch",main(()->EXTRA.equals(foreground())));
         check("no-wake final recognition diagnostic contains only fixed stage",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.NO_WAKE));
+        waitFor("mock ready before local calculation",()->fake.active);
+        inject("Buddy calculate 12 * 3");
+        waitFor("local calculation completed through final speech path",()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.LOCAL_COMPLETED);
+        check("voice local skill completed with observed result, without opening another app",main(()->EXTRA.equals(foreground())
+            &&BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.LOCAL_DONE
+            &&BuddyTaskStatus.current().localResult().equals("Result: 36")));
+        waitFor("mock ready after local calculation",()->fake.active);
         inject("Buddy open Buddy");
         Thread.sleep(2500);
         check("voice request cannot open old Buddy or re-enter test app",main(()->EXTRA.equals(foreground())&&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.REJECTED));

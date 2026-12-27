@@ -75,16 +75,24 @@ public final class JoyControls extends AccessibilityService {
         if(voiceBusy()||!voiceAllowed()||AppSafety.sensitiveText(name)||AppSafety.sensitiveText(body))return false;
         whatsapp.start(name,body);return true;
     }
-    /** Final speech launches only; do not forward to the general assistant/router. */
+    /** Final speech: narrow local skills or exact app launch, never general router. */
     void launchFromTranscript(String cmd){
         if(!speechAllowed()||paused||checkingLaunch)return;
-        if(AppSafety.sensitiveText(cmd)||PaymentDraft.looksLikePayment(cmd)){
+        if(AppSafety.sensitiveText(cmd)||PaymentDraft.looksLikePayment(cmd)||PrivacyPolicy.credentials(cmd)){
             voiceLaunchStatus(false,"Banking and payments are excluded.");
+            return;
+        }
+        BuddyLocalWork.Result local=BuddyLocalWork.run(cmd,new java.util.Date());
+        if(local!=null){
+            BuddyTaskStatus.local(local);
+            if(BuddyListenService.instance!=null)BuddyListenService.instance.markDiagnostic(
+                local.ok()?BuddyListenService.Diagnostic.LOCAL_COMPLETED:BuddyListenService.Diagnostic.REJECTED);
+            voiceStatus(local.ok(),local.text());
             return;
         }
         String targetName=WakeCommand.explicitApp(cmd);
         if(targetName==null){
-            voiceLaunchStatus(false,"Voice heard. Say Buddy, open an exact app name. Nothing opened.");
+            voiceLaunchStatus(false,"Voice heard. Try open an exact app name, time, date, calculate 12 * 3, or Python help. Other tasks need review in Buddy.");
             return;
         }
         List<AppLauncher.Entry> matches=AppLauncher.findForVoice(this,targetName);
@@ -98,6 +106,7 @@ public final class JoyControls extends AccessibilityService {
             return;
         }
         checkingLaunch=true;
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.WORKING,0,1);
         long seq=++launchSequence;
         reactVoice(BuddyFaceView.Mood.WORK,"Opening "+target.label,0);
         if(BuddyListenService.instance!=null){
@@ -173,6 +182,7 @@ public final class JoyControls extends AccessibilityService {
     }
     private void voiceLaunchStatus(boolean ok,String message){
         if(!speechAllowed()||paused)return;
+        BuddyTaskStatus.set(ok?BuddyTaskStatus.Phase.APP_VERIFIED:BuddyTaskStatus.Phase.FAILED,ok?1:0,1);
         voiceQuietUntil=SystemClock.elapsedRealtime()+800;
         reactVoice(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
         if(BuddyListenService.instance!=null){
@@ -294,6 +304,7 @@ public final class JoyControls extends AccessibilityService {
         updateOverlay();
     }
     private void enterProtectedWindow(){
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.PAUSED,0,0);
         protectedWindow=true;
         if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
         cancelVoiceWork();
@@ -577,6 +588,7 @@ public final class JoyControls extends AccessibilityService {
         return a!=null&&!(a.kind.equals("click")&&PrivacyPolicy.genericShareControl(a.target))&&!AppSafety.financial("",a.target)&&!AppSafety.sensitiveText(a.target)&&!AppSafety.sensitiveText(a.value)&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
     }
     private void finishAction(boolean ok,String message){
+        BuddyTaskStatus.set(ok?BuddyTaskStatus.Phase.UI_ACTION_ACCEPTED:BuddyTaskStatus.Phase.FAILED,ok?1:0,1);
         executing=false;
         speakStatus(BuddyLanguage.completed(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0),ok));
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2200);
@@ -604,6 +616,7 @@ public final class JoyControls extends AccessibilityService {
         Session.clearAction();
         if(!stillAllowed(a,deadline)){finishAction(false,"Action expired or app changed. Nothing done.");return;}
         executing=true;
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.WORKING,0,1);
         long now=SystemClock.elapsedRealtime();
         if(now-workWindow>60000){workWindow=now;workCount=0;}
         workCount++;

@@ -19,7 +19,7 @@ public final class MainActivity extends Activity {
     private static final int TEAL=0xff176b61, INK=0xff17312c, MUTED=0xff536963;
     private EditText key, model, prompt;
     private Spinner provider, language;
-    private TextView status, output, captureLabel, proposalLabel;
+    private TextView status, output, captureLabel, proposalLabel, taskDashboard;
     private Button send, approve, discard, speak;
     private Switch autoSpeak, offlineOnly;
     private LinearLayout settingsPanel,snapshotPanel;
@@ -69,9 +69,15 @@ public final class MainActivity extends Activity {
         button(main,"🎙 Speak to Buddy",this::listen);
         send=button(main,"Send",this::confirmSend);
         output=label(main,"",16,INK);output.setTextIsSelectable(true);
+        taskDashboard=label(main,"",14,0xffe1f7f4);
+        taskDashboard.setPadding(dp(14),dp(10),dp(14),dp(10));taskDashboard.setMaxLines(7);
+        android.graphics.drawable.GradientDrawable panel=new android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT,new int[]{0xff153448,0xff24475c});
+        panel.setCornerRadius(dp(14));taskDashboard.setBackground(panel);
+        refreshDashboard();
         proposalLabel=label(main,"",16,INK);proposalLabel.setTextIsSelectable(true);
         approve=button(main,"Approve one action and return to app",this::approveAction);
-        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction();clearProposal();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();toast("Action cancelled.");});
+        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction();clearProposal();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();BuddyTaskStatus.set(BuddyTaskStatus.Phase.IDLE,0,0);refreshDashboard();toast("Action cancelled.");});
         LinearLayout quick=new LinearLayout(this);quick.setOrientation(LinearLayout.HORIZONTAL);main.addView(quick);
         speakerButton=button(quick,getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true)?"Speaker on":"Speaker off",()->autoSpeak.setChecked(!autoSpeak.isChecked()));
         speakerButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
@@ -151,6 +157,7 @@ public final class MainActivity extends Activity {
     private final Runnable expiryCheck=new Runnable(){
         @Override public void run() {
             if (!Session.fresh() && snapshotPanel!=null && snapshotPanel.getVisibility()==View.VISIBLE) { clearProposal(); refreshCapture(); }
+            refreshDashboard();
             handler.postDelayed(this,1000);
         }
     };
@@ -177,6 +184,20 @@ public final class MainActivity extends Activity {
     }
     private Button button(LinearLayout parent,String title,Runnable action){
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setOnClickListener(v->action.run());parent.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;
+    }
+    private void refreshDashboard(){
+        if(taskDashboard==null)return;
+        BuddyTaskStatus.Snapshot state=BuddyTaskStatus.current();
+        BuddyListenService listener=BuddyListenService.instance;
+        String mic=listener==null?"Voice service: OFF":"Voice service: active";
+        String stage=listener==null?"Voice stage: not active":"Voice stage: "+listener.diagnostic().label;
+        String controls=JoyControls.instance==null?"Controls: OFF":"Controls: connected";
+        String text="BUDDY • TASK CENTER\n"+mic+" | "+controls+"\n"+stage+"\n"+state.phase().label
+            +(state.total()>0?" • "+state.completed()+"/"+state.total():"");
+        // The latest generated local result (no raw transcript) is available
+        // when the user returns to the app. Limit dashboard length; typed output remains full.
+        if(!state.localResult().isEmpty())text+="\n"+state.localResult().substring(0,Math.min(200,state.localResult().length()));
+        if(!text.contentEquals(taskDashboard.getText()))taskDashboard.setText(text);
     }
     private void refreshCapture(){
         status.setText(JoyControls.instance==null?"Controls disabled":"Controls connected • long-press Buddy to pause");
@@ -421,6 +442,7 @@ public final class MainActivity extends Activity {
         proposal=new Session.Action(kind,target,value,pkg);proposalCapture=Session.capturedAt;
         proposalLabel.setText("Local action (no AI API):\n"+proposal.description());
         proposalLabel.setVisibility(View.VISIBLE);approve.setVisibility(View.VISIBLE);if(discard!=null)discard.setVisibility(View.VISIBLE);
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.REVIEW,0,1);refreshDashboard();
         showReply("Review the action, approve, return to the app and tap the visible Buddy.");
     }
     private void searchGoogle(String query){
@@ -553,21 +575,25 @@ public final class MainActivity extends Activity {
         
         if(PaymentDraft.looksLikePayment(p)){showReply("Buddy does not access payments or banking. No action was taken.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
+        BuddyLocalWork.Result local=BuddyLocalWork.run(p,new java.util.Date());
+        if(local!=null){BuddyTaskStatus.local(local);refreshDashboard();showReply(local.text());return;}
         if(handleLocal(p)||handleLesson(p))return;
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}
         if(k.isEmpty()||m.isEmpty()){output.setText("Command not recognised: "+p+"\nTry: YouTube open / யூடியூப் போ / டைப் பண்ணு hello / message Sudarsan saying Hi / share photo. These need no API. Edit the recognised words and press Send.");mood(BuddyFaceView.Mood.SAD,"Command needs clarification",2000);return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
         boolean gem=provider.getSelectedItemPosition()==0;
         if(!PrivacyPolicy.cloudTextAllowed(p)){showReply("Private or credential-like text cannot be sent to AI. Use a local command.");return;}
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.REVIEW,0,1);refreshDashboard();
         new AlertDialog.Builder(this).setTitle("Send this text to "+(gem?"Gemini":"OpenAI")+"?")
             .setMessage("Only this exact command is sent. No screenshot, photo, contact list, messages or previous conversation is attached. Provider processing and charges may apply.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Send",(d,w)->{
+            .setNegativeButton("Cancel",(d,w)->{BuddyTaskStatus.set(BuddyTaskStatus.Phase.IDLE,0,0);refreshDashboard();}).setPositiveButton("Send",(d,w)->{
                 if(!locked()&&!offlineOnly.isChecked())ask(gem,k,m,p);
             }).show();
     }
     private void ask(boolean gem,String k,String m,String p){
         long now=SystemClock.elapsedRealtime();if(now-workWindow>60000){localWork=0;workWindow=now;}localWork++;
         mood(localWork>=4?BuddyFaceView.Mood.TIRED:BuddyFaceView.Mood.WORK,"Buddy processing",0);
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.WORKING,0,1);refreshDashboard();
         busy=true;send.setEnabled(false);clearProposal();Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();
         output.setText("Waiting for AI…");speak.setEnabled(false);speakStatus(BuddyLanguage.working(languageIndex()));
         final String replyLanguage=BuddyLanguage.ai(languageIndex());
@@ -578,13 +604,13 @@ public final class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(isDestroyed())return;
                     busy=false;send.setEnabled(true);
-                    if(!locked())showReply(reply);
-                    else {output.setText("");lastReply="";}
+                    if(!locked()){BuddyTaskStatus.set(BuddyTaskStatus.Phase.AI_REPLY,1,1);refreshDashboard();showReply(reply);}
+                    else {BuddyTaskStatus.set(BuddyTaskStatus.Phase.PAUSED,0,0);refreshDashboard();output.setText("");lastReply="";}
                 });
             }catch(Exception e){
                 String message=e instanceof java.io.IOException && e.getMessage()!=null && e.getMessage().startsWith("Provider HTTP")?
                     e.getMessage():"Request failed. Check network, API key, model and provider response.";
-                runOnUiThread(()->{if(!isDestroyed()){busy=false;send.setEnabled(true);output.setText(message);mood(BuddyFaceView.Mood.SAD,"Request failed",2500);}});
+                runOnUiThread(()->{if(!isDestroyed()){busy=false;send.setEnabled(true);BuddyTaskStatus.set(BuddyTaskStatus.Phase.FAILED,0,1);refreshDashboard();output.setText(message);mood(BuddyFaceView.Mood.SAD,"Request failed",2500);}});
             }
         });
     }

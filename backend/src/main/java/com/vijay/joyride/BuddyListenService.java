@@ -61,7 +61,7 @@ public final class BuddyListenService extends Service {
         NO_MATCH("No speech match"), ENGINE_ERROR("Recognizer error"),
         WAKE_ACCEPTED("Wake accepted"), LAUNCH_ACCEPTED("Launch accepted"),
         LAUNCH_REQUESTED("Android launch requested"), FOREGROUND_VERIFIED("Target foreground verified"),
-        REJECTED("Command refused or not verified"), PROTECTED("Protected: paused");
+        LOCAL_COMPLETED("Local task completed"), REJECTED("Command refused or not verified"), PROTECTED("Protected: paused");
         final String label;
         Diagnostic(String label){this.label=label;}
     }
@@ -96,6 +96,7 @@ public final class BuddyListenService extends Service {
         if(c==null||!c.speechAllowed())cutoffForProtectedWindow();
     }
     private void stopNow(){
+        BuddyTaskStatus.set(BuddyTaskStatus.Phase.PAUSED,0,0);
         stopped=true;armedUntil=0;release();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
         if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
         stopSelf();
