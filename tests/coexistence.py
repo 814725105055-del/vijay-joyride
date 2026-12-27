@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 OLD = "com.vijay.joyride"
-NEW = "com.vijay.joyride.standalone"
+NEW = "com.vijay.joyride.cleaninstall"
 OLD_SHA = "46963f2d4d6945d5f2dfd9866b854bfd5a059ae2cabc8f205f9bf9238b3271c6"
 STATE = Path("coexistence-before.json")
 PERMISSIONS = ("RECORD_AUDIO", "POST_NOTIFICATIONS", "READ_CONTACTS")
@@ -59,9 +59,9 @@ def package_state(package):
     return parse_package_state(package,shell("pm list packages -U --user 0"),shell("dumpsys package "+package))
 
 def oracle_selftest():
-    listing="package:com.vijay.joyride.standalone uid:10002\npackage:com.vijay.joyride uid:10001"
+    listing="package:com.vijay.joyride.cleaninstall uid:10002\npackage:com.vijay.joyride uid:10001"
     after="""Packages:
-  Package [com.vijay.joyride.standalone] (ab12):
+  Package [com.vijay.joyride.cleaninstall] (ab12):
     appId=10002
     versionCode=23
     runtime permissions:
@@ -121,7 +121,7 @@ def verify():
     assert old==before["state"] and old["version"]==21, "Old exact-package settings/permissions/version changed"
     assert old_data()==before["data"],"Old synthetic data/settings changed"
     assert installed_sha(OLD)==before["apk"]==OLD_SHA
-    assert new["version"]==24 and new["uid"]!=old["uid"],"Standalone not independent"
+    assert new["version"]==25 and new["uid"]!=old["uid"],"Standalone not independent"
     assert installed_sha(NEW)==sha_file("Buddy-B20-debug.apk"),"Installed stand-alone differs from tested APK"
     assert not new["grants"]["READ_CONTACTS"],"No contacts grant permitted in this test"
     assert new["grants"]["RECORD_AUDIO"] and new["grants"]["POST_NOTIFICATIONS"]

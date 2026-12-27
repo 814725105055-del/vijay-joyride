@@ -9,7 +9,7 @@ import android.speech.*;
 import android.widget.Toast;
 import java.util.ArrayList;
 
-/** Visible foreground microphone, offline first; system/network recognition only by explicit opt-in. */
+/** Visible foreground microphone, online speech after explicit opt-in; offline optional. */
 public final class BuddyListenService extends Service {
     static BuddyListenService instance;
     private final Handler h=new Handler(Looper.getMainLooper());
@@ -146,10 +146,10 @@ public final class BuddyListenService extends Service {
             else registerReceiver(screenReceiver,screen);
             receiverRegistered=true;
         }
-        boolean offline=engines.offlineAvailable(this);
+        boolean offline=!networkAllowed&&engines.offlineAvailable(this);
         requestedLanguage=BuddyLanguage.recognize(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0));
         fallback=new SpeechFallback(requestedLanguage,offline,networkAllowed,engines.systemAvailable(this));
-        if(fallback.current()==null){terminal("No speech provider available. Open Buddy and choose online fallback, or install a language pack.");return START_NOT_STICKY;}
+        if(fallback.current()==null){terminal("No speech provider available. Open Buddy and choose online speech, or install an optional offline language pack.");return START_NOT_STICKY;}
         h.post(this::listen);
         return START_NOT_STICKY;
     }

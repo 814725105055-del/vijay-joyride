@@ -101,7 +101,7 @@ public final class MainActivity extends Activity {
             public void onItemSelected(AdapterView<?> p,View v,int pos,long id){getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putInt("language",pos).apply();}
             public void onNothingSelected(AdapterView<?> p){}
         });
-        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice and commands");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",true));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
+        offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice (optional)");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",false));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
         autoSpeak=new Switch(this);autoSpeak.setText("Speaker • spoken replies and action status");autoSpeak.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true));settingsPanel.addView(autoSpeak);autoSpeak.setOnCheckedChangeListener((b,c)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("sound",c).apply();speakerButton.setText(c?"Speaker on":"Speaker off");if(!c){if(tts!=null)tts.stop();if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();}});
         speechModelRecovery=new SpeechModelRecovery(this,msg->{output.setText(msg);toast(msg);});
         button(settingsPanel,"Check / install offline speech language",()->{
@@ -127,7 +127,7 @@ public final class MainActivity extends Activity {
             BuddyFaceView.Mood[] moods={BuddyFaceView.Mood.WORK,BuddyFaceView.Mood.HAPPY,BuddyFaceView.Mood.SAD,BuddyFaceView.Mood.TIRED,BuddyFaceView.Mood.LISTEN};
             BuddyFaceView.Mood item=moods[previewMood++%moods.length];mood(item,"Preview: "+item.name().toLowerCase(Locale.ROOT),3000);
         });
-        section(settingsPanel,"Optional AI connection");
+        section(settingsPanel,"Online AI connection");
         label(settingsPanel,"Local commands need no account. Optional AI sends only the current reviewed text; screen images and prior messages are never attached. API charges and free-tier limits vary.",13,MUTED);
         provider=new Spinner(this);provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"Gemini API (if eligible for free tier)","OpenAI API"}));settingsPanel.addView(provider);
         model=field(settingsPanel,"Supported model ID",InputType.TYPE_CLASS_TEXT);model.setText("gemini-3.1-flash-lite");
@@ -233,11 +233,13 @@ public final class MainActivity extends Activity {
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},47);return;
         }
-        if(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("handsfree_offline_chosen",false)){startHandsFreeService(false);return;}
+        android.content.SharedPreferences setup=getSharedPreferences("buddy_setup",MODE_PRIVATE);
+        if(!offlineOnly.isChecked()&&setup.getBoolean("handsfree_online_chosen",false)){startHandsFreeService(true);return;}
+        if(offlineOnly.isChecked()&&setup.getBoolean("handsfree_offline_chosen",false)){startHandsFreeService(false);return;}
         new AlertDialog.Builder(this).setTitle("Enable Buddy Test?")
-            .setMessage("Offline first. If Tamil is unavailable, Buddy tries English India and US. Optional system speech fallback may send microphone audio to the selected speech provider over the internet. It is never enabled automatically. The microphone notification stays visible.")
-            .setPositiveButton("Offline only",(d,w)->{getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("handsfree_offline_chosen",true).apply();startHandsFreeService(false);})
-            .setNeutralButton("Allow online fallback",(d,w)->startHandsFreeService(true))
+            .setMessage("Use the selected Android speech provider. Online mode may send microphone audio to that provider over the internet while Buddy's visible microphone notification is running. Stop background listening anytime. Buddy never accesses payment or banking apps. Offline speech is optional.")
+            .setPositiveButton("Use online speech",(d,w)->{setup.edit().putBoolean("handsfree_online_chosen",true).putBoolean("offline",false).apply();offlineOnly.setChecked(false);startHandsFreeService(true);})
+            .setNeutralButton("Offline only",(d,w)->{setup.edit().putBoolean("handsfree_offline_chosen",true).putBoolean("offline",true).apply();offlineOnly.setChecked(true);startHandsFreeService(false);})
             .setNegativeButton("Cancel",null).show();
     }
     private void startHandsFreeService(boolean network){
@@ -579,7 +581,7 @@ public final class MainActivity extends Activity {
         if(local!=null){BuddyTaskStatus.local(local);refreshDashboard();showReply(local.text());return;}
         if(handleLocal(p)||handleLesson(p))return;
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}
-        if(k.isEmpty()||m.isEmpty()){output.setText("Command not recognised: "+p+"\nTry: YouTube open / யூடியூப் போ / டைப் பண்ணு hello / message Sudarsan saying Hi / share photo. These need no API. Edit the recognised words and press Send.");mood(BuddyFaceView.Mood.SAD,"Command needs clarification",2000);return;}
+        if(k.isEmpty()||m.isEmpty()){output.setText("No online AI connection configured. Open Settings and enter a supported provider model and your session-only API key, or try a local command.\nCommand: "+p+"\nTry: YouTube open / யூடியூப் போ / டைப் பண்ணு hello / message Sudarsan saying Hi / share photo. These need no API. Edit the recognised words and press Send.");mood(BuddyFaceView.Mood.SAD,"Command needs clarification",2000);return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
         boolean gem=provider.getSelectedItemPosition()==0;
         if(!PrivacyPolicy.cloudTextAllowed(p)){showReply("Private or credential-like text cannot be sent to AI. Use a local command.");return;}

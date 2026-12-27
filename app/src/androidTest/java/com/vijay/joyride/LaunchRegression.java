@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Instrumentation only: injects final text, never recognizes speech or accesses a real account. */
 public final class LaunchRegression extends Instrumentation {
-    private static final String OLD="com.vijay.joyride", NEW="com.vijay.joyride.standalone";
+    private static final String OLD="com.vijay.joyride", NEW="com.vijay.joyride.cleaninstall";
     private static final String NOTE="org.buddy.fixture.notebook", EXTRA="org.buddy.fixture.notebookextra", BANK="org.buddy.fixture.protectedwindow";
     private int passed;
     private UiAutomation ui;
@@ -26,9 +26,9 @@ public final class LaunchRegression extends Instrumentation {
         boolean active; int starts,cancels,destroys;
         RecognitionListener listener;
         public boolean offlineAvailable(Context c){return true;}
-        public boolean systemAvailable(Context c){return false;}
+        public boolean systemAvailable(Context c){return true;}
         public BuddyListenService.Engine create(Context c,boolean offline){
-            if(!offline)throw new AssertionError("Unexpected network fallback");
+            if(offline)throw new AssertionError("Expected explicit online/system mode, not offline");
             return new BuddyListenService.Engine(){
                 public void setRecognitionListener(RecognitionListener l){listener=l;}
                 public void startListening(Intent request){starts++;active=true;listener.onReadyForSpeech(new Bundle());}
@@ -133,7 +133,7 @@ public final class LaunchRegression extends Instrumentation {
     private void startListening(boolean first)throws Exception{
         shell("am start -W -n "+getTargetContext().getPackageName()+"/com.vijay.joyride.MainActivity");
         clickText("Start Buddy");
-        if(first)clickText("Offline only");
+        if(first)clickText("Use online speech");
         waitFor("actual service and mock provider ready",()->BuddyListenService.instance!=null&&fake.active);
         waitFor("Buddy moved to background",()->!getTargetContext().getPackageName().equals(foreground())&&!foreground().isEmpty());
     }
@@ -167,7 +167,7 @@ public final class LaunchRegression extends Instrumentation {
         check("protected fixture cannot be resolved",main(()->AppLauncher.find(JoyControls.instance,"Sample Bank").isEmpty()));
         check("standalone identity refuses installed old Buddy or itself in voice resolver",main(()->{
             JoyControls c=JoyControls.instance;
-            return NEW.equals(c.getPackageName())&&SafetyGate.blockedApp(c,OLD,"Buddy")
+            return NEW.equals(c.getPackageName())&&SafetyGate.blockedApp(c,OLD,"Buddy")&&SafetyGate.blockedApp(c,"com.vijay.joyride.standalone","Buddy Test")
                 &&AppLauncher.findForVoice(c,"Buddy").isEmpty()&&AppLauncher.findForVoice(c,"Buddy Test").isEmpty();
         }));
         // A real drag on the synthetic fixture moves the user's rest point.
@@ -183,7 +183,7 @@ public final class LaunchRegression extends Instrumentation {
         Thread.sleep(350);
         check("user drag sets stable resting position",main(()->Arrays.equals(dragged,overlayPosition())));
         startListening(true);
-        check("single visible Start with offline setup enabled real service and synthetic recognizer; app backgrounded",true);
+        check("single visible Start with explicit online setup enabled real service and synthetic recognizer; app backgrounded",true);
         check("only the independent test is listening with old app installed",
             shellText("pm path "+OLD).startsWith("package:")&&shellText("pidof "+OLD+" || true").isEmpty()
             &&shellText("settings get secure enabled_accessibility_services").contains(NEW+"/com.vijay.joyride.JoyControls")
@@ -356,7 +356,7 @@ public final class LaunchRegression extends Instrumentation {
         Thread.sleep(500);
         check("stale callback after stop cannot launch",main(()->EXTRA.equals(foreground())));
         startListening(false);
-        check("explicit restart reused offline setup choice",true);
+        check("explicit restart reused online setup choice",true);
         inject("Hey Buddy stop listening");
         waitFor("English stop stops service",()->BuddyListenService.instance==null&&!fake.active);
         check("English spoken stop ended service",true);

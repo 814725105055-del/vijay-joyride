@@ -67,8 +67,8 @@ class ProjectChecks(unittest.TestCase):
 
     def test_standalone_isolation(self):
         build=(ROOT/"app/build.gradle").read_text()
-        self.assertIn("applicationId 'com.vijay.joyride.standalone'",build)
-        self.assertIn("testApplicationId 'com.vijay.joyride.standalone.test'",build)
+        self.assertIn("applicationId 'com.vijay.joyride.cleaninstall'",build)
+        self.assertIn("testApplicationId 'com.vijay.joyride.cleaninstall.test'",build)
         app=ET.parse(ROOT/"app/src/main/AndroidManifest.xml").getroot().find("application")
         self.assertEqual(app.attrib[NS+"label"],"Buddy Test")
         self.assertEqual(app.find("service").attrib[NS+"label"],"Buddy Test Controls")
@@ -77,6 +77,20 @@ class ProjectChecks(unittest.TestCase):
         self.assertEqual(app.findall("service")[1].attrib[NS+"exported"],"false")
         self.assertEqual(app.find("receiver").attrib[NS+"exported"],"false")
         self.assertIsNone(app.find("provider"))
+
+    def test_online_default_requires_consent(self):
+        main=(ROOT/"frontend/src/main/java/com/vijay/joyride/MainActivity.java").read_text()
+        listen=(ROOT/"backend/src/main/java/com/vijay/joyride/BuddyListenService.java").read_text()
+        self.assertIn('getBoolean("offline",false)', main)
+        self.assertIn('getBoolean("handsfree_online_chosen",false)', main)
+        self.assertIn('setPositiveButton("Use online speech"', main)
+        self.assertIn('putBoolean("handsfree_online_chosen",true)', main)
+        self.assertIn('i.getBooleanExtra("allowNetworkSpeech",false)', listen)
+        self.assertIn('boolean offline=!networkAllowed&&engines.offlineAvailable(this);', listen)
+        self.assertIn('mode.offline()', listen)
+        safety=(ROOT/"backend/src/main/java/com/vijay/joyride/SafetyGate.java").read_text()
+        self.assertIn('pkg.startsWith("com.vijay.joyride.")', safety)
+        self.assertIn('AppSafety.financial(pkg,label)', safety)
 
     def test_build_workflow(self):
         workflow = (ROOT/".github/workflows/build.yml").read_text()

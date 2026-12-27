@@ -1,7 +1,7 @@
 import os, re, subprocess, time, xml.etree.ElementTree as ET
 
 PACKAGE=os.environ.get("BUDDY_TEST_PACKAGE","com.vijay.joyride")
-STANDALONE=PACKAGE=="com.vijay.joyride.standalone"
+STANDALONE=PACKAGE=="com.vijay.joyride.cleaninstall"
 COMPONENT=PACKAGE+"/com.vijay.joyride."
 APP_LABEL="Buddy Test" if STANDALONE else "Buddy"
 CURSOR_TITLE="BuddyTestCursor" if STANDALONE else "BuddyCursor"
