@@ -129,11 +129,12 @@ def verify():
     old_inactive()
     print("COEXISTENCE PASSED: both exact APKs installed, distinct UIDs, old data/settings and grants unchanged, no old process or service, new contact grant absent")
 
-if sys.argv[1:]==["prepare"]:
-    prepare()
-elif sys.argv[1:]==["verify"]:
-    verify()
-elif sys.argv[1:]==["selftest"]:
-    oracle_selftest()
-else:
-    raise SystemExit("use prepare, verify, or selftest")
+if __name__ == "__main__":
+    if sys.argv[1:]==["prepare"]:
+        prepare()
+    elif sys.argv[1:]==["verify"]:
+        verify()
+    elif sys.argv[1:]==["selftest"]:
+        oracle_selftest()
+    else:
+        raise SystemExit("use prepare, verify, or selftest")

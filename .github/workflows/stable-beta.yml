@@ -100,7 +100,9 @@ jobs:
             grep -F 'Status: ok' clean-launch-android14.txt
             adb shell pm path com.vijay.joyride.beta | grep '^package:'
             adb uninstall com.vijay.joyride.beta
-            python3 tests/beta_upgrade.py Buddy-seed.apk Buddy-B20-debug.apk | tee beta-upgrade.txt
+            python3 tests/beta_upgrade.py Buddy-seed.apk Buddy-B20-debug.apk > beta-upgrade.txt
+            cat beta-upgrade.txt
+            grep -Fx "BETA UPGRADE PASS: 26 -> 27; same UID; data and preference retained; launched without uninstall" beta-upgrade.txt
       - name: Verify floating Buddy on Android 16 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
