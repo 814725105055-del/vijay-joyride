@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
         prompt.setMinLines(2);prompt.setSaveEnabled(false);
         button(main,"🎙 Speak to Buddy",this::listen);
         send=button(main,"Send",this::confirmSend);
+        button(main,"Prompt Studio • coding & content",this::showPromptStudio);
         output=label(main,"",16,INK);output.setTextIsSelectable(true);
         taskDashboard=label(main,"",14,0xffe1f7f4);
         taskDashboard.setPadding(dp(14),dp(10),dp(14),dp(10));taskDashboard.setMaxLines(7);
@@ -570,9 +571,34 @@ public final class MainActivity extends Activity {
         if(draft!=null){intent.putExtra("recipient",draft.recipient);intent.putExtra("amount",draft.amount);}
         startActivity(intent);
     }
+    private void showPromptStudio(){
+        if(busy||locked())return;
+        final String raw=prompt.getText().toString().trim();
+        if(raw.isEmpty()){toast("Type your task first.");return;}
+        new AlertDialog.Builder(this).setTitle("Build a structured prompt")
+            .setItems(BuddyPromptStudio.MODES,(d,choice)->{
+                if(busy||locked())return;
+                try{
+                    final String text=BuddyPromptStudio.build(choice,raw,languageIndex());
+                    ScrollView preview=new ScrollView(this);
+                    TextView exact=new TextView(this);
+                    exact.setPadding(dp(20),dp(12),dp(20),dp(12));
+                    exact.setText(text);exact.setTextIsSelectable(true);preview.addView(exact);
+                    new AlertDialog.Builder(this).setTitle("Prompt preview • no AI called")
+                        .setView(preview).setNegativeButton("Cancel",null)
+                        .setNeutralButton("Review AI send",(v,w)->confirmOnlineText(text))
+                        .setPositiveButton("Copy prompt",(v,w)->{
+                            if(busy||locked())return;
+                            ClipboardManager clip=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                            if(clip!=null){clip.setPrimaryClip(ClipData.newPlainText("Buddy prompt",text));toast("Copied exact prompt.");}
+                            else toast("Clipboard unavailable.");
+                        }).show();
+                }catch(IllegalArgumentException e){toast(e.getMessage());}
+            }).setNegativeButton("Cancel",null).show();
+    }
     private void confirmSend(){
         if(busy||locked())return;
-        String p=prompt.getText().toString().trim(), k=key.getText().toString().trim(), m=model.getText().toString().trim();
+        String p=prompt.getText().toString().trim();
         if(p.isEmpty()){toast("Say or type a command.");return;}
         
         if(PaymentDraft.looksLikePayment(p)){showReply("Buddy does not access payments or banking. No action was taken.");return;}
@@ -580,6 +606,15 @@ public final class MainActivity extends Activity {
         BuddyLocalWork.Result local=BuddyLocalWork.run(p,new java.util.Date());
         if(local!=null){BuddyTaskStatus.local(local);refreshDashboard();showReply(local.text());return;}
         if(handleLocal(p)||handleLesson(p))return;
+        confirmOnlineText(p);
+    }
+    /** The prompt preview invokes this explicitly, bypassing all local command execution. */
+    private void confirmOnlineText(String p){
+        if(busy||locked())return;
+        if(PaymentDraft.looksLikePayment(p)||AppSafety.sensitiveText(p)){
+            showReply("Buddy does not access payments or banking. No action was taken.");return;
+        }
+        String k=key.getText().toString().trim(), m=model.getText().toString().trim();
         if(offlineOnly.isChecked()){showReply("Offline mode: teach a reply or use a local command. General AI chat requires an online API.");return;}
         if(k.isEmpty()||m.isEmpty()){output.setText("No online AI connection configured. Open Settings and enter a supported provider model and your session-only API key, or try a local command.\nCommand: "+p+"\nTry: YouTube open / யூடியூப் போ / டைப் பண்ணு hello / message Sudarsan saying Hi / share photo. These need no API. Edit the recognised words and press Send.");mood(BuddyFaceView.Mood.SAD,"Command needs clarification",2000);return;}
         if(p.length()>4000){toast("Limit commands to 4,000 characters.");return;}
@@ -587,9 +622,9 @@ public final class MainActivity extends Activity {
         if(!PrivacyPolicy.cloudTextAllowed(p)){showReply("Private or credential-like text cannot be sent to AI. Use a local command.");return;}
         BuddyTaskStatus.set(BuddyTaskStatus.Phase.REVIEW,0,1);refreshDashboard();
         new AlertDialog.Builder(this).setTitle("Send this text to "+(gem?"Gemini":"OpenAI")+"?")
-            .setMessage("Only this exact command is sent. No screenshot, photo, contact list, messages or previous conversation is attached. Provider processing and charges may apply.")
+            .setMessage(p+"\n\nOnly this exact command is sent. No screenshot, photo, contact list, messages or previous conversation is attached. Provider processing and charges may apply.")
             .setNegativeButton("Cancel",(d,w)->{BuddyTaskStatus.set(BuddyTaskStatus.Phase.IDLE,0,0);refreshDashboard();}).setPositiveButton("Send",(d,w)->{
-                if(!locked()&&!offlineOnly.isChecked())ask(gem,k,m,p);
+                if(!busy&&!locked()&&!offlineOnly.isChecked())ask(gem,k,m,p);
             }).show();
     }
     private void ask(boolean gem,String k,String m,String p){

@@ -7,8 +7,8 @@ android {
         testApplicationId 'com.vijay.joyride.cleaninstall.test'
         minSdk 30
         targetSdk 35
-        versionCode 25
-        versionName '21.1.0-clean-online-test'
+        versionCode 26
+        versionName '21.2.0-prompt-studio-test'
         testInstrumentationRunner 'com.vijay.joyride.LaunchRegression'
     }
     sourceSets {

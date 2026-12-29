@@ -1,6 +1,10 @@
 package com.vijay.joyride;
 
 import android.app.Instrumentation;
+import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.widget.EditText;
 import android.app.UiAutomation;
 import android.content.Intent;
 import android.content.Context;
@@ -142,10 +146,39 @@ public final class LaunchRegression extends Instrumentation {
         android.speech.tts.TextToSpeech speech=(android.speech.tts.TextToSpeech)f.get(JoyControls.instance);
         return speech!=null&&speech.isSpeaking();
     }
+    /** Exercises the actual prompt UI with synthetic text only, never a provider. */
+    private void promptStudioUi(Activity activity)throws Exception{
+        Field input=MainActivity.class.getDeclaredField("prompt");
+        input.setAccessible(true);
+        ClipboardManager clipboard=(ClipboardManager)activity.getSystemService(Context.CLIPBOARD_SERVICE);
+        final String task="Write a small C++ Ohm law calculator";
+        waitFor("Prompt Studio activity focused",activity::hasWindowFocus);
+        main(()->{
+            ((EditText)input.get(activity)).setText(task);
+            clipboard.setPrimaryClip(ClipData.newPlainText("Synthetic","initial"));
+            return null;
+        });
+        clickText("Prompt Studio • coding & content");
+        clickText("Coding / debugging");
+        clickText("Cancel");
+        waitFor("Prompt preview closed",activity::hasWindowFocus);
+        check("Prompt Studio cancellation preserves clipboard",main(()->"initial".contentEquals(clipboard.getPrimaryClip().getItemAt(0).getText())));
+        clickText("Prompt Studio • coding & content");
+        clickText("Coding / debugging");
+        clickText("Copy prompt");
+        waitFor("Prompt copied and preview closed",activity::hasWindowFocus);
+        check("Prompt Studio copied exact structured source brief",main(()->{
+            CharSequence copied=clipboard.getPrimaryClip().getItemAt(0).getText();
+            return copied!=null&&copied.toString().contains(task)&&copied.toString().contains("expected results")
+                &&PrivacyPolicy.cloudTextAllowed(copied.toString());
+        }));
+        main(()->{clipboard.clearPrimaryClip();((EditText)input.get(activity)).setText("");return null;});
+    }
     private void scenario()throws Exception{
         ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
         Intent intent=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivitySync(intent);
+        Activity buddyActivity=startActivitySync(intent);
+        promptStudioUi(buddyActivity);
         // am instrument force-stops the target first; rebind only our existing service
         // on this disposable emulator after the target process has restarted.
         if(!main(()->JoyControls.instance!=null)){
