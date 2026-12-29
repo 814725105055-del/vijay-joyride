@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /** Instrumentation only: injects final text, never recognizes speech or accesses a real account. */
 public final class LaunchRegression extends Instrumentation {
-    private static final String OLD="com.vijay.joyride", NEW="com.vijay.joyride.beta";
+    private static final String OLD="com.vijay.joyride.cleaninstall", NEW="com.vijay.joyride.beta";
     private static final String NOTE="org.buddy.fixture.notebook", EXTRA="org.buddy.fixture.notebookextra", BANK="org.buddy.fixture.protectedwindow";
     private int passed;
     private UiAutomation ui;
@@ -200,7 +200,7 @@ public final class LaunchRegression extends Instrumentation {
         check("protected fixture cannot be resolved",main(()->AppLauncher.find(JoyControls.instance,"Sample Bank").isEmpty()));
         check("standalone identity refuses installed old Buddy or itself in voice resolver",main(()->{
             JoyControls c=JoyControls.instance;
-            return NEW.equals(c.getPackageName())&&SafetyGate.blockedApp(c,OLD,"Buddy")&&SafetyGate.blockedApp(c,"com.vijay.joyride.standalone","Buddy Test")&&SafetyGate.blockedApp(c,"com.vijay.joyride.cleaninstall","Buddy Test")
+            return NEW.equals(c.getPackageName())&&SafetyGate.blockedApp(c,OLD,"Buddy Test")&&SafetyGate.blockedApp(c,"com.vijay.joyride.standalone","Buddy Test")&&SafetyGate.blockedApp(c,"com.vijay.joyride","Buddy")
                 &&AppLauncher.findForVoice(c,"Buddy").isEmpty()&&AppLauncher.findForVoice(c,"Buddy Test").isEmpty()&&AppLauncher.findForVoice(c,"Buddy Beta").isEmpty();
         }));
         // A real drag on the synthetic fixture moves the user's rest point.
