@@ -134,7 +134,7 @@ public final class BuddyListenService extends Service {
         diagnostic=Diagnostic.READY;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
         NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("buddy_mic","Buddy Test microphone",NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("buddy_mic","Buddy Beta microphone",NotificationManager.IMPORTANCE_LOW));
         networkAllowed=i!=null&&i.getBooleanExtra("allowNetworkSpeech",false);
         try{startForeground(ID,notice("Starting Hey Buddy speech…"),ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);}
         catch(RuntimeException ex){stopSelf();return START_NOT_STICKY;}
@@ -157,7 +157,7 @@ public final class BuddyListenService extends Service {
         PendingIntent open=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,BuddyListenService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this,"buddy_mic").setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Buddy Test").setContentText(message+" • last: "+diagnostic.label)
+            .setContentTitle("Buddy Beta").setContentText(message+" • last: "+diagnostic.label)
             .setStyle(new Notification.BigTextStyle().bigText(message+"\nLast stage: "+diagnostic.label))
             .setContentIntent(open).setOngoing(true).setVisibility(Notification.VISIBILITY_PRIVATE)
             .addAction(new Notification.Action.Builder(null,"Stop listening",stop).build()).build();
@@ -177,10 +177,10 @@ public final class BuddyListenService extends Service {
     private void terminal(String message){
         status(message);
         NotificationManager nm=getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("buddy_speech_help","Buddy Test speech help",NotificationManager.IMPORTANCE_DEFAULT));
+        nm.createNotificationChannel(new NotificationChannel("buddy_speech_help","Buddy Beta speech help",NotificationManager.IMPORTANCE_DEFAULT));
         PendingIntent open=PendingIntent.getActivity(this,19,new Intent(this,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         try{nm.notify(1901,new Notification.Builder(this,"buddy_speech_help").setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Buddy Test voice needs attention").setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message)).setContentIntent(open).setAutoCancel(true).build());}catch(SecurityException ignored){}
+            .setContentTitle("Buddy Beta voice needs attention").setContentText(message).setStyle(new Notification.BigTextStyle().bigText(message)).setContentIntent(open).setAutoCancel(true).build());}catch(SecurityException ignored){}
         stopSelf();
     }
     private void advance(String reason){

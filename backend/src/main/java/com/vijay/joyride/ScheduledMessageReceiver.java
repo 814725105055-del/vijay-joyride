@@ -23,9 +23,9 @@ public final class ScheduledMessageReceiver extends BroadcastReceiver {
         JoyControls joy=JoyControls.instance;
         if(now>=when&&now-when<=10*60*1000&&joy!=null&&BuddyListenService.instance!=null&&joy.runScheduled(name,body))return;
         NotificationManager nm=c.getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("buddy_scheduled","Buddy Test scheduled tasks",NotificationManager.IMPORTANCE_DEFAULT));
+        nm.createNotificationChannel(new NotificationChannel("buddy_scheduled","Buddy Beta scheduled tasks",NotificationManager.IMPORTANCE_DEFAULT));
         PendingIntent open=PendingIntent.getActivity(c,ALARM,new Intent(c,MainActivity.class),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        Notification n=new Notification.Builder(c,"buddy_scheduled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Buddy Test: scheduled message not sent")
+        Notification n=new Notification.Builder(c,"buddy_scheduled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Buddy Beta: scheduled message not sent")
             .setContentText("Unlock and open Buddy to send manually. No automatic retry.").setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build();
         try{nm.notify(ALARM,n);}catch(SecurityException ignored){}
     }

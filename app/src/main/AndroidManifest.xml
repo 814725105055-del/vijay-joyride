@@ -31,7 +31,7 @@
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     </queries>
-    <application android:label="Buddy Test" android:icon="@drawable/ic_joy" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
+    <application android:label="Buddy Beta" android:icon="@drawable/ic_joy" android:theme="@style/AppTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
         <activity android:name="com.vijay.joyride.WelcomeActivity" android:exported="false"/>
         <activity android:name="com.vijay.joyride.MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>
@@ -39,12 +39,12 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name="com.vijay.joyride.JoyControls" android:label="Buddy Test Controls" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+        <service android:name="com.vijay.joyride.JoyControls" android:label="Buddy Beta Controls" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/controls"/>
         </service>
         <service android:name="com.vijay.joyride.BuddyListenService" android:exported="false" android:foregroundServiceType="microphone"/>
-        <service android:name="com.vijay.joyride.BuddyNotifications" android:label="Buddy Test message reading" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+        <service android:name="com.vijay.joyride.BuddyNotifications" android:label="Buddy Beta message reading" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
         <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
     </service>
     <receiver android:name="com.vijay.joyride.ScheduledMessageReceiver" android:exported="false"/>

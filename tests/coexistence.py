@@ -1,4 +1,4 @@
-"""Disposable emulator only: actual old 20.1 and actual standalone candidate."""
+"""Disposable emulator only: actual old B21.1 and actual standalone candidate."""
 import hashlib
 import json
 import os
@@ -8,9 +8,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-OLD = "com.vijay.joyride"
-NEW = "com.vijay.joyride.cleaninstall"
-OLD_SHA = "46963f2d4d6945d5f2dfd9866b854bfd5a059ae2cabc8f205f9bf9238b3271c6"
+OLD = "com.vijay.joyride.cleaninstall"
+NEW = "com.vijay.joyride.beta"
+OLD_SHA = "6a5060a3716ddca97162f8d709f7b74ecd0fa159fb6f19f879b785458a43663c"
 STATE = Path("coexistence-before.json")
 PERMISSIONS = ("RECORD_AUDIO", "POST_NOTIFICATIONS", "READ_CONTACTS")
 
@@ -60,29 +60,29 @@ def package_state(package):
     return parse_package_state(package,shell("pm list packages -U --user 0"),shell("dumpsys package "+package))
 
 def oracle_selftest():
-    listing="package:com.vijay.joyride.cleaninstall uid:10002\npackage:com.vijay.joyride uid:10001"
+    listing="package:com.vijay.joyride.beta uid:10002\npackage:com.vijay.joyride.cleaninstall uid:10001"
     after="""Packages:
-  Package [com.vijay.joyride.cleaninstall] (ab12):
+  Package [com.vijay.joyride.beta] (ab12):
     appId=10002
     versionCode=23
     runtime permissions:
       android.permission.RECORD_AUDIO: granted=true, flags=[USER_SET]
       android.permission.POST_NOTIFICATIONS: granted=true
-  Package [com.vijay.joyride] (cd34):
+  Package [com.vijay.joyride.cleaninstall] (cd34):
     appId=10001
-    versionCode=21
+    versionCode=25
     runtime permissions:
       android.permission.RECORD_AUDIO: granted=false
 """
     before="""Packages:
-  Package [com.vijay.joyride] (cd34):
+  Package [com.vijay.joyride.cleaninstall] (cd34):
     appId=10001
-    versionCode=21
+    versionCode=25
 """
     a=parse_package_state(OLD,listing,after)
     b=parse_package_state(OLD,listing,before)
     n=parse_package_state(NEW,listing,after)
-    assert a==b=={"version":21,"uid":10001,"grants":{p:False for p in PERMISSIONS}}
+    assert a==b=={"version":25,"uid":10001,"grants":{p:False for p in PERMISSIONS}}
     assert n["version"]==23 and n["uid"]==10002 and n["grants"]["RECORD_AUDIO"] and not n["grants"]["READ_CONTACTS"]
     actual_grant=after.replace("android.permission.RECORD_AUDIO: granted=false","android.permission.RECORD_AUDIO: granted=true")
     assert parse_package_state(OLD,listing,actual_grant)!=a
@@ -105,12 +105,12 @@ def prepare():
     assert sha_file("old-candidate/Buddy.apk")==OLD_SHA,"Old APK provenance mismatch"
     print(adb("install","old-candidate/Buddy.apk").decode().strip())
     assert installed_sha(OLD)==OLD_SHA,"Wrong old installed APK"
-    assert package_state(OLD)["version"]==21
+    assert package_state(OLD)["version"]==25
     prefs='<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="complete" value="true" /><boolean name="offline" value="true" /><int name="language" value="1" /></map>'
     run_as(OLD,"mkdir -p files shared_prefs; printf %s "+shlex.quote("synthetic coexistence sentinel")+" > files/coexistence-marker.txt; printf %s "+shlex.quote(prefs)+" > shared_prefs/buddy_setup.xml")
     old_inactive()
     STATE.write_text(json.dumps({"state":package_state(OLD),"data":old_data(),"apk":installed_sha(OLD)}))
-    print("COEXISTENCE PREPARED: exact 20.1 artifact installed; disposable synthetic old data seeded; old listener inactive")
+    print("COEXISTENCE PREPARED: exact B21.1 artifact installed; disposable synthetic old data seeded; old listener inactive")
 
 def verify():
     before=json.loads(STATE.read_text())
@@ -119,10 +119,10 @@ def verify():
     print("OLD EXACT PACKAGE STATE before:",json.dumps(before["state"],sort_keys=True))
     print("OLD EXACT PACKAGE STATE after: ",json.dumps(old,sort_keys=True))
     print("NEW EXACT PACKAGE STATE:       ",json.dumps(new,sort_keys=True))
-    assert old==before["state"] and old["version"]==21, "Old exact-package settings/permissions/version changed"
+    assert old==before["state"] and old["version"]==25, "Old exact-package settings/permissions/version changed"
     assert old_data()==before["data"],"Old synthetic data/settings changed"
     assert installed_sha(OLD)==before["apk"]==OLD_SHA
-    assert new["version"]==int(os.environ.get("BUDDY_EXPECTED_VERSION","25")) and new["uid"]!=old["uid"],"Standalone not independent"
+    assert new["version"]==int(os.environ.get("BUDDY_EXPECTED_VERSION","27")) and new["uid"]!=old["uid"],"Standalone not independent"
     assert installed_sha(NEW)==sha_file("Buddy-B20-debug.apk"),"Installed stand-alone differs from tested APK"
     assert not new["grants"]["READ_CONTACTS"],"No contacts grant permitted in this test"
     assert new["grants"]["RECORD_AUDIO"] and new["grants"]["POST_NOTIFICATIONS"]

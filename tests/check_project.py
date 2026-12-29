@@ -67,11 +67,11 @@ class ProjectChecks(unittest.TestCase):
 
     def test_standalone_isolation(self):
         build=(ROOT/"app/build.gradle").read_text()
-        self.assertIn("applicationId 'com.vijay.joyride.cleaninstall'",build)
-        self.assertIn("testApplicationId 'com.vijay.joyride.cleaninstall.test'",build)
+        self.assertIn("applicationId 'com.vijay.joyride.beta'",build)
+        self.assertIn("testApplicationId 'com.vijay.joyride.beta.test'",build)
         app=ET.parse(ROOT/"app/src/main/AndroidManifest.xml").getroot().find("application")
-        self.assertEqual(app.attrib[NS+"label"],"Buddy Test")
-        self.assertEqual(app.find("service").attrib[NS+"label"],"Buddy Test Controls")
+        self.assertEqual(app.attrib[NS+"label"],"Buddy Beta")
+        self.assertEqual(app.find("service").attrib[NS+"label"],"Buddy Beta Controls")
         for tag in ("activity","service","receiver"):
             self.assertTrue(all(x.attrib[NS+"name"].startswith("com.vijay.joyride.") for x in app.findall(tag)))
         self.assertEqual(app.findall("service")[1].attrib[NS+"exported"],"false")

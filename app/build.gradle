@@ -3,12 +3,12 @@ android {
     namespace 'com.vijay.joyride'
     compileSdk 35
     defaultConfig {
-        applicationId 'com.vijay.joyride.cleaninstall'
-        testApplicationId 'com.vijay.joyride.cleaninstall.test'
+        applicationId 'com.vijay.joyride.beta'
+        testApplicationId 'com.vijay.joyride.beta.test'
         minSdk 30
         targetSdk 35
-        versionCode 26
-        versionName '21.2.0-prompt-studio-test'
+        versionCode (project.findProperty('buddyBetaSeed') == 'true' ? 26 : 27)
+        versionName (project.findProperty('buddyBetaSeed') == 'true' ? '21.2.0-beta-upgrade-seed' : '21.2.1-stable-beta')
         testInstrumentationRunner 'com.vijay.joyride.LaunchRegression'
     }
     sourceSets {
