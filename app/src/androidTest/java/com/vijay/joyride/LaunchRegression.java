@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia,compatibility;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));start();}
+    private boolean nativeMedia,compatibility,safUi;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -533,6 +533,7 @@ public final class LaunchRegression extends Instrumentation {
     }
     @Override public void onStart(){
         if(nativeMedia){NativeMediaRegression.run(this);return;}
+        if(safUi){SafUiRegression.run(this);return;}
         if(compatibility){runCompatibility();return;}
         Bundle result=new Bundle();
         try{scenario();result.putString("stream","SYNTHETIC REGRESSIONS PASSED: "+passed+" (not ASR, not physical)\n");finish(-1,result);}

@@ -7,8 +7,8 @@ android {
         testApplicationId 'com.vijay.joyride.beta.test'
         minSdk 30
         targetSdk 35
-        versionCode 30
-        versionName '24.0-beta'
+        versionCode 31
+        versionName '25.0-beta'
         testInstrumentationRunner 'com.vijay.joyride.LaunchRegression'
     }
     sourceSets {

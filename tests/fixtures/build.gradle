@@ -14,6 +14,7 @@ android {
         notebook { dimension 'fixture'; applicationIdSuffix '.notebook'; manifestPlaceholders = [fixtureLabel: 'Sample Notebook'] }
         notebookextra { dimension 'fixture'; applicationIdSuffix '.notebookextra'; manifestPlaceholders = [fixtureLabel: 'Sample Notebook Extra'] }
         protectedwindow { dimension 'fixture'; applicationIdSuffix '.protectedwindow'; manifestPlaceholders = [fixtureLabel: 'Sample Bank'] }
+        safdocs { dimension 'fixture'; applicationIdSuffix '.safdocs'; manifestPlaceholders = [fixtureLabel: 'Buddy SAF Fixture'] }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
