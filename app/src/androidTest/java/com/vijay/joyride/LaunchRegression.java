@@ -181,13 +181,36 @@ public final class LaunchRegression extends Instrumentation {
         promptStudioUi(buddyActivity);
         // am instrument force-stops the target first; rebind only our existing service
         // on this disposable emulator after the target process has restarted.
-        if(!main(()->JoyControls.instance!=null)){
-            shell("settings put secure accessibility_enabled 0");
-            shell("settings put secure enabled_accessibility_services ''");
-            shell("settings put secure enabled_accessibility_services "+getTargetContext().getPackageName()+"/com.vijay.joyride.JoyControls");
-            shell("settings put secure accessibility_enabled 1");
+        final String component=getTargetContext().getPackageName()+"/com.vijay.joyride.JoyControls";
+        try{
+            if(!main(()->JoyControls.instance!=null)){
+                shell("settings --user current put secure enabled_accessibility_services ''");
+                shell("settings --user current put secure accessibility_enabled 0");
+                waitFor("existing target accessibility service disabled before rebind",()->{
+                    android.view.accessibility.AccessibilityManager manager=(android.view.accessibility.AccessibilityManager)getTargetContext().getSystemService(Context.ACCESSIBILITY_SERVICE);
+                    if(JoyControls.instance!=null||manager==null)return false;
+                    for(android.accessibilityservice.AccessibilityServiceInfo info:manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
+                        android.content.pm.ServiceInfo service=info.getResolveInfo().serviceInfo;
+                        if(getTargetContext().getPackageName().equals(service.packageName)&&JoyControls.class.getName().equals(service.name))return false;
+                    }
+                    return true;
+                });
+                if(shellText("settings --user current get secure enabled_accessibility_services").contains(component))throw new AssertionError("Target service setting not cleared");
+                // Separate asynchronous framework settings observer turns on this disposable emulator.
+                Thread.sleep(1000);
+                shell("settings --user current put secure enabled_accessibility_services "+component);
+                shell("settings --user current put secure accessibility_enabled 1");
+                if(!component.equals(shellText("settings --user current get secure enabled_accessibility_services")))throw new AssertionError("Exact target service setting not written");
+            }
+            waitFor("accessibility service connected after explicit emulator rebind",()->JoyControls.instance!=null);
+        }catch(AssertionError failure){
+            Bundle diagnostic=new Bundle();
+            try{
+                diagnostic.putString("stream","Rebind settings enabled="+shellText("settings --user current get secure accessibility_enabled")+" services="+shellText("settings --user current get secure enabled_accessibility_services")+"\n"+shellText("dumpsys accessibility")+"\nCrash buffer:\n"+shellText("logcat -b crash -d -t 120")+"\n");
+            }catch(Exception e){diagnostic.putString("stream","Rebind diagnostics unavailable: "+e.getClass().getSimpleName()+"\n");}
+            sendStatus(0,diagnostic);
+            throw failure;
         }
-        waitFor("accessibility service connected after explicit emulator rebind",()->JoyControls.instance!=null);
         main(()->{BuddyListenService.engines=fake;return null;});
         openFixture(EXTRA);
         waitFor("safe fixture and visible overlay",()->JoyControls.instance.voiceAllowed()&&visible());
