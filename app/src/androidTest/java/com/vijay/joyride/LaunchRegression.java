@@ -842,6 +842,25 @@ public final class LaunchRegression extends Instrumentation {
         if(!typed)throw new AssertionError("Command field did not accept typed text");
         clickVisibleReview("Send");
     }
+    private void requireIndependentNativeProgress(Activity a,String label)throws Exception{
+        // MediaPlayer position is an asynchronous native readback. A single
+        // 450ms sleep failed on loaded API30 despite production having sampled
+        // true/3 -> true/461. Require a fresh, strictly advancing independent
+        // position while continuously playing, with bounded real polling.
+        long before=main(()->{android.media.MediaPlayer p=localEngine(a);if(p==null||!p.isPlaying())throw new AssertionError(label+" not playing at first read");return (long)p.getCurrentPosition();});
+        long start=SystemClock.elapsedRealtime(),limit=start+3000;
+        List<Long> observations=new ArrayList<>();observations.add(before);
+        boolean advanced=false;
+        do{
+            Thread.sleep(450);
+            long pos=main(()->{android.media.MediaPlayer p=localEngine(a);if(p==null||!p.isPlaying())throw new AssertionError(label+" native engine stopped");return (long)p.getCurrentPosition();});
+            observations.add(pos);
+            if(pos<before)throw new AssertionError(label+" playback position regressed: "+observations);
+            if(pos>before){advanced=true;break;}
+        }while(SystemClock.elapsedRealtime()<limit);
+        Bundle evidence=new Bundle();evidence.putString("stream","NATIVE READBACK "+label+" positionsMs="+observations+" elapsedMs="+(SystemClock.elapsedRealtime()-start)+"\n");sendStatus(0,evidence);
+        check(label,advanced&&before>=0);
+    }
     private void selectAndConsent(Activity a)throws Exception{
         chooseAudio("b29_original_tone.wav");
         waitFor("picker selection and no autoplay",()->a.hasWindowFocus()&&audioState(a,LocalAudioController.State.SELECTED));
@@ -876,16 +895,16 @@ public final class LaunchRegression extends Instrumentation {
             check("consent prepares only and engine not playing",true);
             typeLocalAudio(a,"பாட்டு போடு");
             waitFor("Tamil typed play observed",()->audioState(a,LocalAudioController.State.PLAYING)&&localEngine(a).isPlaying());
-            long before=main(()->(long)localEngine(a).getCurrentPosition());Thread.sleep(450);
-            check("Tamil typed play advanced native position",main(()->localEngine(a).isPlaying()&&localEngine(a).getCurrentPosition()>before));
+            requireIndependentNativeProgress(a,"Tamil typed play advanced native position");
             clickVisibleReview("Pause local audio");waitFor("pause button observed",()->audioState(a,LocalAudioController.State.PAUSED)&&!localEngine(a).isPlaying());
             long paused=main(()->(long)localEngine(a).getCurrentPosition());Thread.sleep(450);
-            check("pause actual position stable",main(()->!localEngine(a).isPlaying()&&localEngine(a).getCurrentPosition()==paused));
+            long pausedAfter=main(()->{if(localEngine(a).isPlaying())throw new AssertionError("Pause still playing");return (long)localEngine(a).getCurrentPosition();});
+            Bundle pauseEvidence=new Bundle();pauseEvidence.putString("stream","NATIVE READBACK paused positionMs="+paused+" -> "+pausedAfter+"\n");sendStatus(0,pauseEvidence);
+            check("pause actual position stable",paused>=0&&pausedAfter==paused);
             clickVisibleReview("🎙 Speak to Buddy");waitFor("manual injected recognizer active",()->fake.active&&a.hasWindowFocus());
             inject("தொடரு");
             waitFor("injected final resume observed",()->audioState(a,LocalAudioController.State.PLAYING)&&localEngine(a).isPlaying());
-            long resumed=main(()->(long)localEngine(a).getCurrentPosition());Thread.sleep(450);
-            check("injected Tamil final resume advanced actual engine",main(()->localEngine(a).isPlaying()&&localEngine(a).getCurrentPosition()>resumed));
+            requireIndependentNativeProgress(a,"injected Tamil final resume advanced actual engine");
             typeLocalAudio(a,"niruthu");
             waitFor("actual stop released player",()->audioState(a,LocalAudioController.State.RELEASED)&&localEngine(a)==null);
             check("stop real nonplaying unchanged readbacks before release",main(()->{LocalAudioController.Snapshot s=localController(a).snapshot();return !s.consent()&&!s.enginePresent()&&s.first()!=null&&s.last()!=null&&!s.first().playing()&&!s.last().playing()&&s.first().positionMs()==s.last().positionMs();}));
