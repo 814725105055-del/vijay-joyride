@@ -72,9 +72,6 @@ final class BuddyToolRouter {
         }
     }
 
-    private static final Pattern JSON_ID = Pattern.compile("\"id\"\\s*:\\s*\"([A-Za-z0-9._-]{1,64})\"");
-    private static final Pattern JSON_TOOL = Pattern.compile("\"tool\"\\s*:\\s*\"([A-Za-z0-9_]{1,40})\"");
-    private static final Pattern JSON_ARG = Pattern.compile("\"arg\"\\s*:\\s*\"([^\"\\\\]{0,240})\"");
     private static final Pattern EXTERNAL_MUTATION = Pattern.compile(
         "(?iu)^(?:send|message|email|mail|post|share|upload|delete|remove|erase|uninstall|call|dial|pay|transfer)\\b.*");
 
@@ -178,10 +175,7 @@ final class BuddyToolRouter {
     }
 
     /**
-     * Parses a strict JSON tool call from an optional configured AI model:
-     * {"id":"call_1","tool":"OPEN_APP","arg":"YouTube"}
-     * Rejects stale tokens, duplicate IDs, unknown tools, free-form code, or unsafe targets.
-     * Never auto-executes external mutations.
+     * Delegates to strict RFC 8259 AiResponseDecoder (no regex JSON extraction).
      */
     static ToolCall parseStructuredModelToolCall(
         String rawJson,
@@ -189,51 +183,7 @@ final class BuddyToolRouter {
         long callbackToken,
         Set<String> seenCallIds
     ) {
-        if (isStale(callbackToken, currentToken)) {
-            return new ToolCall("", callbackToken, ToolName.NONE, "", false, "Stale callback token discarded.");
-        }
-        if (rawJson == null || rawJson.length() > 1024) {
-            return new ToolCall("", callbackToken, ToolName.REJECTED_UNKNOWN, "", false, "Invalid tool payload.");
-        }
-        Matcher mId = JSON_ID.matcher(rawJson);
-        Matcher mTool = JSON_TOOL.matcher(rawJson);
-        if (!mId.find() || !mTool.find()) {
-            return new ToolCall("", callbackToken, ToolName.REJECTED_UNKNOWN, "", false, "Missing structured id or tool.");
-        }
-        String id = mId.group(1);
-        if (isDuplicate(id, seenCallIds)) {
-            return new ToolCall(id, callbackToken, ToolName.NONE, "", false, "Duplicate call ID discarded.");
-        }
-        String toolRaw = mTool.group(1).toUpperCase(Locale.ROOT);
-        Matcher mArg = JSON_ARG.matcher(rawJson);
-        String arg = mArg.find() ? mArg.group(1).trim() : "";
-
-        if (AppSafety.sensitiveText(arg) || PaymentDraft.looksLikePayment(arg) || PrivacyPolicy.credentials(arg)) {
-            return new ToolCall(id, callbackToken, ToolName.REJECTED_PROTECTED, "", false,
-                "Model tool argument violates financial/privacy boundary.");
-        }
-
-        return switch (toolRaw) {
-            case "OPEN_APP" -> {
-                if (arg.isEmpty() || AppSafety.financial("", arg) || arg.equalsIgnoreCase("chrome") || arg.equalsIgnoreCase("browser")) {
-                    yield new ToolCall(id, callbackToken, ToolName.REJECTED_PROTECTED, arg, false,
-                        "Protected or invalid app target.");
-                }
-                yield new ToolCall(id, callbackToken, ToolName.OPEN_APP, arg, true,
-                    "Model-suggested app launch requires user review.");
-            }
-            case "LOCAL_WORK" -> new ToolCall(id, callbackToken, ToolName.LOCAL_WORK, arg, false,
-                "Deterministic offline skill.");
-            case "ADD_NOTE" -> arg.isEmpty()
-                ? new ToolCall(id, callbackToken, ToolName.REJECTED_UNKNOWN, "", false, "Empty note rejected.")
-                : new ToolCall(id, callbackToken, ToolName.ADD_NOTE, arg, true, "Note save requires confirmation.");
-            case "LIST_NOTES" -> new ToolCall(id, callbackToken, ToolName.LIST_NOTES, "", false, "List local notes.");
-            case "SEND_MESSAGE", "DELETE_NOTE", "SEND_EMAIL", "RUN_CODE", "SHELL" ->
-                new ToolCall(id, callbackToken, ToolName.REQUIRES_CONFIRMATION, toolRaw, true,
-                    "Unsafe/external model tool cannot run automatically.");
-            default -> new ToolCall(id, callbackToken, ToolName.REJECTED_UNKNOWN, toolRaw, false,
-                "Unknown model tool name rejected.");
-        };
+        return AiResponseDecoder.decodeToolCall(rawJson, currentToken, callbackToken, seenCallIds);
     }
 
     /** Produces a truthful ToolResult only when callId & token match active state. */

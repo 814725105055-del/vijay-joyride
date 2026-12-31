@@ -83,13 +83,13 @@ public final class BuddyToolRouterTest {
 
         BuddyToolRouter.ToolCall shell = BuddyToolRouter.parseStructuredModelToolCall(
             "{\"id\":\"m3\",\"tool\":\"SHELL\",\"arg\":\"rm -rf /\"}", 21L, 21L, seen);
-        check(shell.tool == BuddyToolRouter.ToolName.REQUIRES_CONFIRMATION && shell.requiresConfirmation,
-            "model SHELL never auto-runs");
+        check(shell.tool == BuddyToolRouter.ToolName.REJECTED_UNKNOWN,
+            "model SHELL hard-rejected");
 
         BuddyToolRouter.ToolCall sendMsg = BuddyToolRouter.parseStructuredModelToolCall(
             "{\"id\":\"m4\",\"tool\":\"SEND_MESSAGE\",\"arg\":\"hi\"}", 21L, 21L, seen);
-        check(sendMsg.tool == BuddyToolRouter.ToolName.REQUIRES_CONFIRMATION && sendMsg.requiresConfirmation,
-            "model SEND_MESSAGE never auto-runs");
+        check(sendMsg.tool == BuddyToolRouter.ToolName.REJECTED_UNKNOWN,
+            "model SEND_MESSAGE hard-rejected");
 
         BuddyToolRouter.ToolCall bank = BuddyToolRouter.parseStructuredModelToolCall(
             "{\"id\":\"m5\",\"tool\":\"OPEN_APP\",\"arg\":\"GPay\"}", 21L, 21L, seen);

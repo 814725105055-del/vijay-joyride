@@ -10,16 +10,16 @@ a,b=sys.argv[1:3]
 assert not c.shell("pm list packages "+pkg)
 install(a)
 before=c.package_state(pkg)
-assert before['version']==27
+assert before['version']==28
 # Known harmless preferences from user-selectable setup, plus marker.
 c.run_as(pkg,'mkdir -p files shared_prefs; printf upgrade-marker > files/beta-upgrade-marker; printf %s \'<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><boolean name="complete" value="true" /><boolean name="sound" value="false" /></map>\' > shared_prefs/buddy_setup.xml')
 marker=c.run_as(pkg,'sha256sum files/beta-upgrade-marker')
 prefs=c.run_as(pkg,'sha256sum shared_prefs/buddy_setup.xml')
 install(b,True)
 after=c.package_state(pkg)
-assert after['version']==28 and before['uid']==after['uid']
+assert after['version']==29 and before['uid']==after['uid']
 assert c.run_as(pkg,'sha256sum files/beta-upgrade-marker')==marker
 assert c.run_as(pkg,'sha256sum shared_prefs/buddy_setup.xml')==prefs
 assert "Status: ok" in c.adb('shell','am','start','-W','-n',pkg+'/com.vijay.joyride.MainActivity').decode()
 assert 'name="sound" value="false"' in c.run_as(pkg,'cat shared_prefs/buddy_setup.xml')
-print('BETA UPGRADE PASS: 27 -> 28; same UID; data and preference retained; launched without uninstall')
+print('BETA UPGRADE PASS: 28 -> 29; same UID; data and preference retained; launched without uninstall')

@@ -223,6 +223,20 @@ public final class LaunchRegression extends Instrumentation {
             &&!shellText("settings get secure enabled_accessibility_services").contains(OLD+"/")
             &&main(()->NEW.equals(BuddyListenService.instance.getPackageName())&&fake.active));
 
+        // Explicit manual handoff must release the actual mock recognizer and
+        // a stale lease must not restart it during a newer manual session.
+        final RecognitionListener manualStale=main(()->fake.listener);
+        final int manualCancels=main(()->fake.cancels),manualDestroys=main(()->fake.destroys);
+        final long lease1=main(()->BuddyListenService.instance.pauseForManual());
+        waitFor("manual speech handoff releases background recognizer",
+            ()->lease1>=0&&!fake.active&&fake.cancels>manualCancels&&fake.destroys>manualDestroys);
+        final long lease2=main(()->BuddyListenService.instance.pauseForManual());
+        main(()->{BuddyListenService.instance.resumeAfterManual(lease1);FakeEngines.deliver(manualStale,"Buddy open Sample Notebook");return null;});
+        Thread.sleep(500);
+        if(!main(()->!fake.active&&EXTRA.equals(foreground())))throw new AssertionError("Stale manual lease or callback restarted background speech");
+        main(()->{BuddyListenService.instance.resumeAfterManual(lease2);return null;});
+        waitFor("fresh current manual lease resumes background speech",()->lease2>lease1&&fake.active&&fake.listener!=manualStale);
+
         // These callback events are synthetic, with no acoustic input. Check the
         // actual service's fixed-vocabulary diagnostic, not raw speech text.
         main(()->{fake.listener.onBeginningOfSpeech();return null;});
@@ -330,6 +344,8 @@ public final class LaunchRegression extends Instrumentation {
         });
         check("cooperating app actual field equals Hi",true);
         waitFor("mock recognition active before protected switch",()->fake.active);
+        final int cancelBefore=main(()->fake.cancels),destroyBefore=main(()->fake.destroys);
+        final RecognitionListener stale=main(()->fake.listener);
         // Try a benign offline status utterance. Record whether actual TTS playback was available.
         main(()->{
             Method say=JoyControls.class.getDeclaredMethod("speakStatus",String.class);say.setAccessible(true);
@@ -343,8 +359,8 @@ public final class LaunchRegression extends Instrumentation {
             Thread.sleep(80);
         }
         Bundle ttsResult=new Bundle();ttsResult.putString("stream","Synthetic TTS active before cutoff: "+wasSpeaking+"\n");sendStatus(0,ttsResult);
-        int cancelBefore=main(()->fake.cancels),destroyBefore=main(()->fake.destroys);
-        RecognitionListener stale=main(()->fake.listener);
+        waitFor("own status TTS released mic before protected switch",
+            ()->!fake.active&&fake.cancels>cancelBefore&&fake.destroys>destroyBefore);
         String staleToken=main(()->{
             JoyControls c=JoyControls.instance;
             Session.packageName=EXTRA;Session.capturedAt=SystemClock.elapsedRealtime();

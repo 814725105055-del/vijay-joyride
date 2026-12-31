@@ -69,13 +69,21 @@ public final class MediaExportUiTest extends Instrumentation {
             runOnMainSync(() -> {
                 View decor = act.getWindow().getDecorView();
                 Button codeBtn = findButton(decor, "Export code file (review & verify)");
+                Button shareBtn = findButton(decor, "Share file (verified • SAF)");
                 Button videoBtn = findButton(decor, "Trim & mute video (MP4 • beta)");
                 Button cancelBtn = findButton(decor, "Cancel video export");
                 Button notesBtn = findButton(decor, "Local notes (opt-in)");
+                Button reminderBtn = findButton(decor, "Local reminder (opt-in)");
+                Button aiFixtureBtn = findButton(decor, "Test AI tool flow (synthetic • not live AI)");
+                Button cancelAiBtn = findButton(decor, "Cancel AI request");
                 check("MainActivity exposes Export code file button", codeBtn != null && codeBtn.isEnabled());
+                check("MainActivity exposes Share file SAF button", shareBtn != null && shareBtn.isEnabled());
                 check("MainActivity exposes Trim & mute video button", videoBtn != null && videoBtn.isEnabled());
                 check("MainActivity exposes Local notes button", notesBtn != null && notesBtn.isEnabled());
+                check("MainActivity exposes Local reminder button", reminderBtn != null && reminderBtn.isEnabled());
+                check("MainActivity exposes synthetic AI tool fixture button", aiFixtureBtn != null && aiFixtureBtn.isEnabled());
                 check("Cancel video export hidden when idle", cancelBtn != null && cancelBtn.getVisibility() != View.VISIBLE);
+                check("Cancel AI request hidden when idle", cancelAiBtn != null && cancelAiBtn.getVisibility() != View.VISIBLE);
             });
             act.finish();
 

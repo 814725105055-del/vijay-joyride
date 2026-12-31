@@ -25,7 +25,8 @@ final class BuddyFaceView extends View {
     private long changed=SystemClock.uptimeMillis();
     private long faceGeneration;
     private float audioLevel;
-    private boolean statusSpeechActive;
+    private boolean ttsSpeaking;
+    private float ttsAudioLevel;
     private boolean floating;
     private String lastDescription="";
     private boolean tickScheduled;
@@ -76,9 +77,10 @@ final class BuddyFaceView extends View {
 
     long generation(){return faceGeneration;}
     BuddyToolRouter.AssistantState assistantState(){return assistantState;}
+    boolean isTtsSpeaking(){return ttsSpeaking;}
     void setFloating(boolean value){floating=value;invalidate();}
 
-    /** Real callback amplitude in [0..1] (mic RMS or TTS active pulse). */
+    /** Real callback amplitude in [0..1] (mic RMS only; TTS uses setTtsSpeaking). */
     void setAudioLevel(float level){
         float clamped=Float.isNaN(level)||Float.isInfinite(level)?0f:Math.max(0f,Math.min(1f,level));
         if(Math.abs(clamped-audioLevel)>=0.04f){
@@ -87,9 +89,18 @@ final class BuddyFaceView extends View {
         }
     }
 
-    /** TTS activity is independent of the observed action/result state. */
-    void setStatusSpeechActive(boolean active){
-        if(statusSpeechActive!=active){statusSpeechActive=active;if(isShown())invalidate();}
+    /**
+     * Independent TTS speaking indicator (actual matching callback only).
+     * Never overwrites mood, assistantState, verified check badge, result label,
+     * or ongoing result pulse/motion.
+     */
+    void setTtsSpeaking(boolean speaking,float level){
+        float clamped=speaking?(Float.isNaN(level)||Float.isInfinite(level)?0f:Math.max(0f,Math.min(1f,level))):0f;
+        if(ttsSpeaking!=speaking||Math.abs(clamped-ttsAudioLevel)>=0.04f){
+            ttsSpeaking=speaking;
+            ttsAudioLevel=clamped;
+            if(isShown())invalidate();
+        }
     }
 
     /** Immediately hides face, cancels pending invalidations, and invalidates stale callbacks. */
@@ -97,7 +108,8 @@ final class BuddyFaceView extends View {
         ++faceGeneration;
         assistantState=BuddyToolRouter.AssistantState.STOP_PROTECTED;
         audioLevel=0f;
-        statusSpeechActive=false;
+        ttsSpeaking=false;
+        ttsAudioLevel=0f;
         removeCallbacks(tick);
         tickScheduled=false;
         setVisibility(View.INVISIBLE);
@@ -153,7 +165,8 @@ final class BuddyFaceView extends View {
     @Override protected void onDetachedFromWindow(){
         ++faceGeneration;
         audioLevel=0f;
-        statusSpeechActive=false;
+        ttsSpeaking=false;
+        ttsAudioLevel=0f;
         removeCallbacks(tick);
         tickScheduled=false;
         super.onDetachedFromWindow();
@@ -244,14 +257,18 @@ final class BuddyFaceView extends View {
             // Calm dim smile for IDLE / READY
             arc(c,41,49,60,65,15,150,dark,mood==Mood.READY?3.0f:2.4f);
         }
-        if(statusSpeechActive&&mood!=Mood.SPEAKING){
-            arc(c,70,22,90,46,235,80,0xff176b61,2.6f);
-            arc(c,74,18,96,50,235,80,0x99176b61,1.8f);
+        // Independent TTS speaking wave arcs (never replaces result smile or verified badge).
+        if(ttsSpeaking&&mood!=Mood.SPEAKING){
+            float pulse=animate?(0.7f+(float)Math.abs(Math.sin(t*12))*0.3f):1f;
+            float spread=ttsAudioLevel*3f*pulse;
+            arc(c,70-spread*0.2f,14,88+spread,38,295,95,0xff176b61,2.4f);
+            arc(c,75-spread*0.2f,10,94+spread,42,295,95,0xaa176b61,1.8f);
+            circle(c,86,15,2.4f,0xff176b61);
         }
         c.restore();
         if(animate&&isShown()&&!tickScheduled&&assistantState!=BuddyToolRouter.AssistantState.STOP_PROTECTED){
             tickScheduled=true;
-            postDelayed(tick,mood==Mood.WORK||mood==Mood.SPEAKING||mood==Mood.SAD||mood==Mood.TIRED?50:140);
+            postDelayed(tick,(ttsSpeaking||mood==Mood.WORK||mood==Mood.SPEAKING||mood==Mood.SAD||mood==Mood.TIRED)?50:140);
         }
     }
 }

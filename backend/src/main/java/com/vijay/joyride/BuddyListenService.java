@@ -54,6 +54,10 @@ public final class BuddyListenService extends Service {
     private boolean receiverRegistered;
     private Toast launchFeedback;
     private long protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
+    private final VoiceSessionController session=new VoiceSessionController();
+    private long activeTurnToken=-1L;
+    private long activeTtsPauseToken=-1L;
+    private long manualLeaseGeneration;
     // Process-local, fixed vocabulary only. No transcript, audio, app contents,
     // persistent history or upload. The ongoing notification shows the latest stage.
     enum Diagnostic {
@@ -76,12 +80,15 @@ public final class BuddyListenService extends Service {
     private final BroadcastReceiver screenReceiver=new BroadcastReceiver(){
         @Override public void onReceive(Context c,Intent i){
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){
-                armedUntil=0;release();clearLaunchFeedback();markDiagnostic(Diagnostic.PROTECTED);
+                session.pauseForProtectedWindow();
+                armedUntil=0;release();clearAmplitude();clearLaunchFeedback();markDiagnostic(Diagnostic.PROTECTED);
                 protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
                 if(h!=null)h.removeCallbacksAndMessages(null);
                 if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
                 getSystemService(NotificationManager.class).notify(ID,notice("Paused while screen is off"));
             }else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_USER_PRESENT.equals(i.getAction())){
+                JoyControls j=JoyControls.instance;
+                session.resumeFromSafeWindow(j!=null&&j.speechAllowed(),!locked());
                 protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
                 h.removeCallbacksAndMessages(null);h.post(BuddyListenService.this::listen);
             }
@@ -89,8 +96,29 @@ public final class BuddyListenService extends Service {
     };
     private long dispatchToken;
     private void clearAmplitude(){if(JoyControls.instance!=null)JoyControls.instance.clearVoiceAmplitude();}
+    /** Pause mic while Buddy's own TTS speaks so Buddy cannot activate itself. */
+    long onTtsStarted(){
+        ++dispatchToken;
+        long token=session.onTtsStarted();
+        activeTtsPauseToken=token;
+        armedUntil=0;release();clearAmplitude();h.removeCallbacksAndMessages(null);
+        return token;
+    }
+    /** Resume mic after own TTS terminal callback only on a fresh safe awake window. */
+    void onTtsFinished(long ttsToken){
+        if(stopped)return;
+        JoyControls c=JoyControls.instance;
+        boolean safe=c!=null&&c.speechAllowed();
+        boolean resumed=session.onTtsFinished(ttsToken,safe,!locked());
+        if(ttsToken==activeTtsPauseToken)activeTtsPauseToken=-1L;
+        if(resumed&&!manual&&!listening){
+            h.removeCallbacksAndMessages(null);
+            h.postDelayed(this::listen,250);
+        }
+    }
     void suspendForLaunchTransition(){
         ++dispatchToken;
+        session.pauseForProtectedWindow();
         armedUntil=0;release();clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
         if(stopped)return;
         protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
@@ -99,6 +127,7 @@ public final class BuddyListenService extends Service {
     }
     void cutoffForProtectedWindow(){
         ++dispatchToken;
+        session.pauseForProtectedWindow();
         armedUntil=0;release();clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
         if(stopped)return;
         markDiagnostic(Diagnostic.PROTECTED);
@@ -110,11 +139,13 @@ public final class BuddyListenService extends Service {
     void onWindowChanged(){
         JoyControls c=JoyControls.instance;
         if(c==null||!c.speechAllowed()){cutoffForProtectedWindow();return;}
+        session.resumeFromSafeWindow(true,!locked());
         protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
-        if(!stopped&&!manual&&!listening){h.removeCallbacksAndMessages(null);h.post(this::listen);}
+        if(!stopped&&!manual&&!listening&&!session.ttsActive()){h.removeCallbacksAndMessages(null);h.post(this::listen);}
     }
     private void stopNow(){
-        ++dispatchToken;
+        ++dispatchToken;++manualLeaseGeneration;
+        session.stop();
         BuddyTaskStatus.set(BuddyTaskStatus.Phase.PAUSED,0,0);
         stopped=true;armedUntil=0;release();clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
         if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
@@ -132,7 +163,6 @@ public final class BuddyListenService extends Service {
         if(cmd==null){captureDiagnostic(Diagnostic.NO_WAKE);h.postDelayed(this::listen,100);return;}
         markDiagnostic(Diagnostic.WAKE_ACCEPTED);
         final long runToken=++dispatchToken;
-        c.stopStatusSpeech();
         c.reactVoice(BuddyFaceView.Mood.LISTEN,"Buddy listening",cmd.isEmpty()?7000:0);
         voiceStage("Wake detected • listening",false);
         if(cmd.isEmpty()){
@@ -146,6 +176,7 @@ public final class BuddyListenService extends Service {
                 if(!stopped&&!BuddyToolRouter.isStale(runToken,dispatchToken))cutoffForProtectedWindow();
                 return;
             }
+            session.markExecuting();
             c.launchFromTranscript(cmd);
             h.postDelayed(this::listen,100);
         },260);
@@ -155,7 +186,8 @@ public final class BuddyListenService extends Service {
     @Override public IBinder onBind(Intent i){return null;}
     @Override public int onStartCommand(Intent i,int flags,int startId){
         if(i!=null&&"stop".equals(i.getAction())){stopNow();return START_NOT_STICKY;}
-        if(instance==this){h.removeCallbacksAndMessages(null);release();manual=false;stopped=false;armedUntil=0;failures=0;}
+        if(instance==this){h.removeCallbacksAndMessages(null);release();manual=false;stopped=false;armedUntil=0;failures=0;++manualLeaseGeneration;}
+        session.startSession();
         diagnostic=Diagnostic.READY;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return START_NOT_STICKY;}
         NotificationManager nm=getSystemService(NotificationManager.class);
@@ -215,34 +247,65 @@ public final class BuddyListenService extends Service {
         status("Trying "+next.language()+" • "+(next.offline()?"offline":"system speech (network may be used)"));
         h.postDelayed(this::listen,250);
     }
-    void pauseForManual(){manual=true;release();}
-    void resumeAfterManual(){if(!manual)return;manual=false;h.postDelayed(this::listen,350);}
+    long pauseForManual(){
+        if(stopped)return -1L;
+        long lease=++manualLeaseGeneration;
+        manual=true;++dispatchToken;armedUntil=0;
+        session.cancelTurnForManual();activeTurnToken=-1L;
+        h.removeCallbacksAndMessages(null);release();clearAmplitude();
+        return lease;
+    }
+    void resumeAfterManual(long lease){
+        if(stopped||!manual||lease<0||lease!=manualLeaseGeneration)return;
+        manual=false;long fresh=++manualLeaseGeneration;
+        JoyControls c=JoyControls.instance;
+        session.resumeFromSafeWindow(c!=null&&c.speechAllowed(),!locked());
+        h.postDelayed(()->{if(!manual&&!stopped&&fresh==manualLeaseGeneration)listen();},350);
+    }
+    void abandonManual(long lease){
+        if(!stopped&&manual&&lease>=0&&lease==manualLeaseGeneration)stopNow();
+    }
+    void stopForPlainTextMode(){stopNow();}
     private void release(){
         generation++;listening=false;
         if(recognizer!=null){recognizer.cancel();recognizer.destroy();recognizer=null;}
     }
     private boolean locked(){KeyguardManager k=getSystemService(KeyguardManager.class);PowerManager p=getSystemService(PowerManager.class);return (k!=null&&k.isDeviceLocked())||(p!=null&&!p.isInteractive());}
+    private VoiceSessionController.ErrorKind classifySpeechError(int e){
+        if(e==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS)return VoiceSessionController.ErrorKind.PERMISSION_OR_SERVICE_ABSENT;
+        if(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)return VoiceSessionController.ErrorKind.LANGUAGE_UNAVAILABLE;
+        if(e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT)return VoiceSessionController.ErrorKind.NO_MATCH_OR_TIMEOUT;
+        if(e==SpeechRecognizer.ERROR_RECOGNIZER_BUSY)return VoiceSessionController.ErrorKind.BUSY;
+        if(e==SpeechRecognizer.ERROR_NETWORK||e==SpeechRecognizer.ERROR_NETWORK_TIMEOUT
+            ||(Build.VERSION.SDK_INT>=31&&e==SpeechRecognizer.ERROR_SERVER_DISCONNECTED))return VoiceSessionController.ErrorKind.NETWORK;
+        return VoiceSessionController.ErrorKind.OTHER;
+    }
     private void listen(){
-        if(stopped||manual||listening)return;
+        if(stopped||manual||listening||session.ttsActive())return;
         if(!getSystemService(PowerManager.class).isInteractive())return;
-        if(fallback==null||fallback.current()==null){terminal("Speech provider unavailable.");return;}
+        if(fallback==null||fallback.current()==null){terminal("Speech provider unavailable. Open Buddy to configure speech or type manually.");return;}
         if(locked()||JoyControls.instance==null||!JoyControls.instance.speechAllowed()||JoyControls.instance.voiceBusy()){
             long delay=protectedBackoffMs;
             protectedBackoffMs=LaunchTransitionPolicy.nextProtectedDelayMs(delay);
             armedUntil=0;h.postDelayed(this::listen,delay);return;
         }
         protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
-        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return;}
+        if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+            terminal("Microphone permission needed. Allow Microphone in Settings or type commands manually.");return;
+        }
+        final long turnTok=session.beginTurn(true,!locked(),manual);
+        if(turnTok<0)return;
+        activeTurnToken=turnTok;
         final int token=++generation;
         try{
             SpeechFallback.Mode mode=fallback.current();
             if(recognizer==null){
                 if(mode.offline()&&Build.VERSION.SDK_INT>=31)recognizer=engines.create(this,true);
                 else if(!mode.offline()&&networkAllowed)recognizer=engines.create(this,false);
-                else {advance("Offline speech unavailable.");return;}
+                else {session.onError(turnTok,VoiceSessionController.ErrorKind.LANGUAGE_UNAVAILABLE);advance("Offline speech unavailable.");return;}
             }
             recognizer.setRecognitionListener(new RecognitionListener(){
-                private boolean active(){return !stopped&&listening&&token==generation;}
+                private boolean active(){return !stopped&&listening&&token==generation&&turnTok==activeTurnToken;}
                 public void onReadyForSpeech(Bundle b){
                     if(active())getSystemService(NotificationManager.class).notify(ID,notice("Hey Buddy ready • "+mode.language()+" • "+(mode.offline()?"offline":"system speech")+(mode.language().equals(requestedLanguage)?"":" • fallback from "+requestedLanguage)));
                 }
@@ -258,23 +321,27 @@ public final class BuddyListenService extends Service {
                 public void onError(int e){
                     if(!active())return;
                     listening=false;
+                    activeTurnToken=-1L;
                     clearAmplitude();
-                    if(e==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS){status("Vijay, microphone permission needed.");stopSelf();return;}
-                    if(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE){
-                        advance("Selected speech language unavailable.");return;
-                    }
-                    boolean normal=e==SpeechRecognizer.ERROR_NO_MATCH||e==SpeechRecognizer.ERROR_SPEECH_TIMEOUT;
+                    VoiceSessionController.ErrorKind kind=classifySpeechError(e);
+                    VoiceSessionController.Decision d=session.onError(turnTok,kind);
+                    if(!d.accept)return;
+                    if(d.stopService){terminal(d.userMessage);return;}
+                    if(d.advanceFallback){advance(d.userMessage);return;}
+                    boolean normal=kind==VoiceSessionController.ErrorKind.NO_MATCH_OR_TIMEOUT;
                     markDiagnostic(normal?Diagnostic.NO_MATCH:Diagnostic.ENGINE_ERROR);
-                    if(!normal){release();failures++;}else failures=0;
-                    if(failures>=3){advance("Speech engine repeatedly failed.");return;}
-                    h.postDelayed(BuddyListenService.this::listen,normal?180:Math.min(3000,400L*failures));
+                    if(d.destroyRecognizer)release();
+                    if(!normal)getSystemService(NotificationManager.class).notify(ID,notice(d.userMessage));
+                    h.postDelayed(BuddyListenService.this::listen,d.retryDelayMs);
                 }
                 public void onResults(Bundle b){
                     if(!active())return;
                     listening=false;failures=0;
+                    if(!session.onFinalResult(turnTok)){activeTurnToken=-1L;return;}
+                    activeTurnToken=-1L;
                     ArrayList<String> words=b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if(words!=null&&!words.isEmpty())routeCompletedTranscript(words.get(0));
-                    else {armedUntil=0;markDiagnostic(Diagnostic.NO_MATCH);h.postDelayed(BuddyListenService.this::listen,100);}
+                    else {armedUntil=0;markDiagnostic(Diagnostic.NO_MATCH);h.postDelayed(BuddyListenService.this::listen,VoiceSessionController.NO_MATCH_DELAY_MS);}
                 }
             });
             Intent request=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
@@ -282,10 +349,23 @@ public final class BuddyListenService extends Service {
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE,mode.language())
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,mode.offline()).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,1);
             listening=true;recognizer.startListening(request);
-            h.postDelayed(()->{if(listening&&generation==token){release();h.postDelayed(this::listen,300);}},20000);
-        }catch(RuntimeException ex){release();if(++failures>=3){advance("Speech provider could not start.");}else h.postDelayed(this::listen,1000);}
+            h.postDelayed(()->{
+                if(listening&&generation==token&&turnTok==activeTurnToken){
+                    activeTurnToken=-1L;
+                    session.onError(turnTok,VoiceSessionController.ErrorKind.NO_MATCH_OR_TIMEOUT);
+                    release();
+                    h.postDelayed(this::listen,300);
+                }
+            },20000);
+        }catch(RuntimeException ex){
+            activeTurnToken=-1L;
+            VoiceSessionController.Decision d=session.onError(turnTok,VoiceSessionController.ErrorKind.OTHER);
+            release();
+            if(d.advanceFallback){advance("Speech provider could not start.");}
+            else h.postDelayed(this::listen,Math.max(1000L,d.retryDelayMs));
+        }
     }
-    @Override public void onDestroy(){stopped=true;armedUntil=0;clearLaunchFeedback();h.removeCallbacksAndMessages(null);release();if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();if(receiverRegistered){unregisterReceiver(screenReceiver);receiverRegistered=false;}if(instance==this)instance=null;super.onDestroy();}
+    @Override public void onDestroy(){++manualLeaseGeneration;session.stop();stopped=true;armedUntil=0;activeTurnToken=-1L;clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);release();if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();if(receiverRegistered){unregisterReceiver(screenReceiver);receiverRegistered=false;}if(instance==this)instance=null;super.onDestroy();}
 }
 
 

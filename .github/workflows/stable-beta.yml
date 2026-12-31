@@ -1,8 +1,8 @@
-name: Buddy B22 isolated beta candidate
+name: Buddy B23 isolated beta candidate
 on:
   workflow_dispatch:
   push:
-    branches: [feature/buddy-b22-antigravity]
+    branches: [feature/buddy-b23-antigravity]
     paths-ignore: ["research/**"]
 permissions:
   contents: read
@@ -40,7 +40,7 @@ jobs:
           javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyCommand.java backend/src/main/java/com/vijay/joyride/SpokenCommands.java tests/BuddyCommandTest.java backend/src/main/java/com/vijay/joyride/AppSafety.java tests/AppSafetyTest.java backend/src/main/java/com/vijay/joyride/LocalLesson.java tests/LocalLessonTest.java backend/src/main/java/com/vijay/joyride/PaymentDraft.java tests/PaymentDraftTest.java backend/src/main/java/com/vijay/joyride/BuddyLanguage.java tests/BuddyLanguageTest.java backend/src/main/java/com/vijay/joyride/WakeCommand.java backend/src/main/java/com/vijay/joyride/VoiceMessage.java tests/WakeCommandTest.java backend/src/main/java/com/vijay/joyride/Tanglish.java backend/src/main/java/com/vijay/joyride/RequestedRead.java backend/src/main/java/com/vijay/joyride/ScheduledCommand.java tests/BuddyB17Test.java backend/src/main/java/com/vijay/joyride/GeneralVoice.java tests/BuddyB18Test.java backend/src/main/java/com/vijay/joyride/SpeechFallback.java tests/SpeechFallbackTest.java backend/src/main/java/com/vijay/joyride/PrivacyPolicy.java tests/PrivacyPolicyTest.java backend/src/main/java/com/vijay/joyride/RecipientGuard.java tests/RecipientGuardTest.java
           javac -encoding UTF-8 -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyLocalWork.java backend/src/main/java/com/vijay/joyride/BuddyTaskStatus.java tests/BuddyLocalWorkTest.java
           javac -encoding UTF-8 -cp /tmp/buddy-tests -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/BuddyPromptStudio.java tests/BuddyPromptStudioTest.java
-          javac -encoding UTF-8 -cp /tmp/buddy-tests -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/LaunchTransitionPolicy.java tests/LaunchSafetyRegressionTest.java backend/src/main/java/com/vijay/joyride/CodeExport.java tests/CodeExportTest.java backend/src/main/java/com/vijay/joyride/MediaTrimSpec.java tests/MediaTrimSpecTest.java backend/src/main/java/com/vijay/joyride/MediaExportHelper.java tests/MediaExportHelperTest.java backend/src/main/java/com/vijay/joyride/BuddyToolRouter.java tests/BuddyToolRouterTest.java backend/src/main/java/com/vijay/joyride/BuddyLocalNotes.java tests/BuddyLocalNotesTest.java
+          javac -encoding UTF-8 -cp /tmp/buddy-tests -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/LaunchTransitionPolicy.java tests/LaunchSafetyRegressionTest.java backend/src/main/java/com/vijay/joyride/CodeExport.java tests/CodeExportTest.java backend/src/main/java/com/vijay/joyride/MediaTrimSpec.java tests/MediaTrimSpecTest.java backend/src/main/java/com/vijay/joyride/MediaExportHelper.java tests/MediaExportHelperTest.java backend/src/main/java/com/vijay/joyride/StrictJsonParser.java backend/src/main/java/com/vijay/joyride/AiResponseDecoder.java backend/src/main/java/com/vijay/joyride/AiTransport.java backend/src/main/java/com/vijay/joyride/AiClient.java backend/src/main/java/com/vijay/joyride/BuddyLocalNotes.java tests/BuddyLocalNotesTest.java backend/src/main/java/com/vijay/joyride/BuddyToolRouter.java tests/BuddyToolRouterTest.java backend/src/main/java/com/vijay/joyride/LocalReminderSpec.java tests/LocalReminderSpecTest.java tests/AiStructuredClientTest.java tests/BuddyVoicePathTest.java backend/src/main/java/com/vijay/joyride/VoiceSessionController.java tests/VoiceSessionControllerTest.java backend/src/main/java/com/vijay/joyride/SafeFileShare.java tests/SafeFileShareTest.java backend/src/main/java/com/vijay/joyride/LanguageOutputFlow.java tests/LanguageOutputFlowTest.java backend/src/main/java/com/vijay/joyride/OverlayStateTracker.java tests/OverlayStateTrackerTest.java
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyPromptStudioTest
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyLocalWorkTest
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyCommandTest
@@ -62,11 +62,18 @@ jobs:
           java -cp /tmp/buddy-tests com.vijay.joyride.MediaExportHelperTest /tmp/buddy-tests/media-helper
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyToolRouterTest
           java -cp /tmp/buddy-tests com.vijay.joyride.BuddyLocalNotesTest
-      - name: Build exact v27 source seed and v28 CI candidate with one runner signer
+          java -cp /tmp/buddy-tests com.vijay.joyride.AiStructuredClientTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.BuddyVoicePathTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.LocalReminderSpecTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.VoiceSessionControllerTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.SafeFileShareTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.LanguageOutputFlowTest
+          java -cp /tmp/buddy-tests com.vijay.joyride.OverlayStateTrackerTest
+      - name: Build exact v28 source seed and v29 CI candidate with one runner signer
         run: |
           set -euo pipefail
-          seed_dir="$RUNNER_TEMP/buddy-previous-v27"
-          pinned=c2f0d4d8416f27bb5b0235e89594e5769ee7cf29
+          seed_dir="$RUNNER_TEMP/buddy-previous-v28"
+          pinned=3883a87b892f4c7e70c77acc9e044a31c1a4a43e
           git merge-base --is-ancestor "$pinned" "$GITHUB_SHA"
           git worktree add --detach "$seed_dir" "$pinned"
           test "$(git -C "$seed_dir" rev-parse HEAD)" = "$pinned"
@@ -85,9 +92,9 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk Buddy-B20-debug.apk
           "$tools/apksigner" verify --print-certs Buddy-seed.apk | tee seed-signature.txt
           diff -u <(grep 'Signer #1 certificate SHA-256 digest:' seed-signature.txt) <(grep 'Signer #1 certificate SHA-256 digest:' build-signature.txt)
-          "$tools/aapt" dump badging Buddy-seed.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='27'"
+          "$tools/aapt" dump badging Buddy-seed.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='28'"
           "$tools/aapt" dump badging old-candidate/Buddy.apk | grep "^package: name='com.vijay.joyride.cleaninstall' versionCode='25'"
-          "$tools/aapt" dump badging Buddy-B20-debug.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='28'"
+          "$tools/aapt" dump badging Buddy-B20-debug.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='29'"
           "$tools/aapt" dump badging Buddy-B20-debug.apk | grep -Fx "application-label:'Buddy Beta'"
           "$tools/aapt" dump permissions old-candidate/Buddy.apk | grep '^uses-permission:' | sort > old-permissions.txt
           "$tools/aapt" dump permissions Buddy-B20-debug.apk | grep '^uses-permission:' | sort > candidate-permissions.txt
@@ -118,7 +125,7 @@ jobs:
             adb uninstall com.vijay.joyride.beta
             python3 tests/beta_upgrade.py Buddy-seed.apk Buddy-B20-debug.apk > beta-upgrade.txt
             cat beta-upgrade.txt
-            grep -Fx "BETA UPGRADE PASS: 27 -> 28; same UID; data and preference retained; launched without uninstall" beta-upgrade.txt
+            grep -Fx "BETA UPGRADE PASS: 28 -> 29; same UID; data and preference retained; launched without uninstall" beta-upgrade.txt
       - name: Verify floating Buddy on Android 16 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -147,7 +154,7 @@ jobs:
             grep -F 'Synthetic TTS active before cutoff: true' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
             test ! -f legacy-smoke-failed
-            BUDDY_EXPECTED_VERSION=28 python3 tests/coexistence.py verify > coexistence.txt && cat coexistence.txt
+            BUDDY_EXPECTED_VERSION=29 python3 tests/coexistence.py verify > coexistence.txt && cat coexistence.txt
             grep -F 'COEXISTENCE PASSED:' coexistence.txt
       - name: Verify and name only the tested standalone APK
         # Distinct application ID; this is not an in-place update of old Buddy.
@@ -159,14 +166,14 @@ jobs:
           cp Buddy-B20-debug.apk Buddy.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk | tee candidate-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Buddy.apk | tee candidate-badging.txt
-          grep "^package: name='com.vijay.joyride.beta' versionCode='28'" candidate-badging.txt
+          grep "^package: name='com.vijay.joyride.beta' versionCode='29'" candidate-badging.txt
           grep -Fx "application-label:'Buddy Beta'" candidate-badging.txt
           echo "Candidate source SHA: $GITHUB_SHA"
           sha256sum Buddy.apk | tee candidate-sha256.txt
       - name: Upload only the exact tested standalone Buddy APK
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B22-ci-APK
+          name: Buddy-B23-ci-APK
           path: |
             Buddy.apk
             Buddy-seed.apk
@@ -175,7 +182,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B22-ci-evidence
+          name: Buddy-B23-ci-evidence
           path: |
             Buddy-B20-emulator.png
             launch-regression.txt
