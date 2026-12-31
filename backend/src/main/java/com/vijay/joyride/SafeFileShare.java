@@ -122,7 +122,7 @@ final class SafeFileShare {
             }
             String preview = "";
             if (textBuf != null) {
-                String text = textBuf.toString(StandardCharsets.UTF_8);
+                String text = new String(textBuf.toByteArray(), StandardCharsets.UTF_8);
                 if (PrivacyPolicy.credentials(text) || text.contains("PRIVATE KEY-----")) {
                     return new Review(false, name, known, mime, total, "", "", "File appears to contain credentials or private keys. Share blocked.");
                 }
@@ -191,7 +191,7 @@ final class SafeFileShare {
                     "File changed after review (size or SHA-256 mismatch). Share refused; please reselect the file.");
             }
             if (textBuf != null) {
-                String text = textBuf.toString(StandardCharsets.UTF_8);
+                String text = new String(textBuf.toByteArray(), StandardCharsets.UTF_8);
                 if (PrivacyPolicy.credentials(text) || text.contains("PRIVATE KEY-----")) {
                     return new Review(false, approved.displayName, approved.displayNameKnown, mime, total, freshSha, "",
                         "File appears to contain credentials or private keys. Share refused; please reselect.");
