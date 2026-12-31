@@ -288,6 +288,11 @@ public final class LaunchRegression extends Instrumentation {
         Bundle latency=new Bundle();latency.putString("stream","FINAL TEXT to observed listening-state latency: "+(SystemClock.elapsedRealtime()-wakeAt)+" ms (synthetic, not acoustic)\n");sendStatus(0,latency);
         waitFor("actual overlay moved on listening",()->visible()&&moved(anchor));
         check("wake physically moved overlay window on emulator",true);
+        final ArrayDeque<String> launchTrace=new ArrayDeque<>();
+        final JoyControls.LaunchTrace[] lastTrace={null};
+        final long traceStart=SystemClock.elapsedRealtime();
+        main(()->{JoyControls.launchTraceObserver=e->{if(lastTrace[0]==e)return;lastTrace[0]=e;if(launchTrace.size()>=128)launchTrace.removeFirst();launchTrace.addLast((SystemClock.elapsedRealtime()-traceStart)+":"+e.name());};return null;});
+        try {
         inject("Sample Notebook open பண்ணு");
         waitFor("working state",()->faceDescription().startsWith("Opening ")&&visible());
         check("launch accepted diagnostic before foreground request",main(()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.LAUNCH_ACCEPTED));
@@ -308,6 +313,11 @@ public final class LaunchRegression extends Instrumentation {
         waitFor("idle stable anchor",()->faceDescription().startsWith("Buddy •")&&Arrays.equals(anchor,overlayPosition()));
         Thread.sleep(250);
         check("result returned to idle without overlay drift",main(()->Arrays.equals(anchor,overlayPosition())&&!motionActive()));
+        }finally{
+            Bundle traceResult=new Bundle();
+            traceResult.putString("stream",main(()->{JoyControls.launchTraceObserver=null;return "Synthetic launch trace: "+launchTrace+"; diagnostic="+(BuddyListenService.instance==null?"absent":BuddyListenService.instance.diagnostic())+"\n";}));
+            sendStatus(0,traceResult);
+        }
         Thread.sleep(2500);
         inject("Buddy open Sample Notebook Extra");
         waitFor("second injected launch observed",()->EXTRA.equals(foreground()));

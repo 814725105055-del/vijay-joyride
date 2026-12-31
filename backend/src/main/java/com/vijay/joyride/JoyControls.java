@@ -12,6 +12,10 @@ import java.util.List;
 
 public final class JoyControls extends AccessibilityService {
     static JoyControls instance;
+    // Instrumentation-only observer. Null in normal app; no production log/state retention.
+    enum LaunchTrace { ACCEPT, REQUEST, NEUTRAL, TARGET_SEEN, VERIFY_OK, VERIFY_FAIL, RESULT_VISUAL, RESULT_EXPIRE, RESET_IDLE, NULL_EVENT_CUTOFF, PROTECTED_EVENT_CUTOFF, ACTIVE_ROOT_CUTOFF, CONTENT_CUTOFF, MOTION_CUTOFF, RECEIPT_CUTOFF, PROTECTED_ENTRY, TTS_SUBMIT, TTS_START, TTS_FINISH }
+    static java.util.function.Consumer<LaunchTrace> launchTraceObserver;
+    private static void trace(LaunchTrace e){if(launchTraceObserver!=null)launchTraceObserver.accept(e);}
     private WindowManager wm;
     private BuddyFaceView overlay;
     private WindowManager.LayoutParams overlayParams;
@@ -157,6 +161,7 @@ public final class JoyControls extends AccessibilityService {
         checkingLaunch=true;
         BuddyTaskStatus.set(BuddyTaskStatus.Phase.WORKING,0,1);
         long seq=++launchSequence;
+        trace(LaunchTrace.ACCEPT);
         activeToolCall=new BuddyToolRouter.ToolCall("launch_"+seq,seq,BuddyToolRouter.ToolName.OPEN_APP,target.packageName,false,"Explicit launch");
         reactVoice(BuddyFaceView.Mood.WORK,"Opening "+target.label,0);
         if(BuddyListenService.instance!=null){
@@ -181,6 +186,7 @@ public final class JoyControls extends AccessibilityService {
                 BuddyListenService.instance.markDiagnostic(BuddyListenService.Diagnostic.LAUNCH_REQUESTED);
                 BuddyListenService.instance.voiceStage("Launch requested • verifying foreground",false);
             }
+            trace(LaunchTrace.REQUEST);
             launchReceipt=target;receiptSource=source;
             receiptDeadline=SystemClock.elapsedRealtime()+3500;
             observeVoiceLaunch(target);
@@ -194,6 +200,7 @@ public final class JoyControls extends AccessibilityService {
      * payment, credential, or Stop still executes full protected cutoff.
      */
     private void suspendLaunchObservation(){
+        trace(LaunchTrace.NEUTRAL);
         AppLauncher.Entry receipt=launchReceipt;
         if(receipt==null){enterProtectedWindow();return;}
         long deadline=receiptDeadline;String source=receiptSource;
@@ -221,24 +228,27 @@ public final class JoyControls extends AccessibilityService {
         }
         String active=rootPackage();
         if(active.isEmpty()){suspendLaunchObservation();return;}
-        if(protectedPackage(active)){enterProtectedWindow();return;}
+        if(protectedPackage(active)){trace(LaunchTrace.RECEIPT_CUTOFF);enterProtectedWindow();return;}
         if(protectedWindow){
             // Wait for the matching safe window event. No screen reads or
             // animation while the safety latch is closed.
             handler.postDelayed(()->observeVoiceLaunch(receipt),100);
             return;
         }
-        if(!speechAllowed()){enterProtectedWindow();return;}
+        if(!speechAllowed()){trace(LaunchTrace.RECEIPT_CUTOFF);enterProtectedWindow();return;}
         if(receipt.packageName.equals(active)){
+            trace(LaunchTrace.TARGET_SEEN);
             BuddyToolRouter.ToolCall call=activeToolCall;
             activeToolCall=null;launchReceipt=null;receiptSource=null;checkingLaunch=false;
             BuddyToolRouter.ToolResult result=call==null
                 ?new BuddyToolRouter.ToolResult("",launchSequence,true,BuddyToolRouter.AssistantState.OBSERVED_SUCCESS,"Opened "+receipt.label+".")
                 :BuddyToolRouter.matchResult(call,call.callId,launchSequence,true,"Opened "+receipt.label+".");
             if(result.observedOk){
+                trace(LaunchTrace.VERIFY_OK);
                 authorizedTaskCompleted=true;
                 voiceLaunchStatus(true,result.message);
             }else{
+                trace(LaunchTrace.VERIFY_FAIL);
                 voiceLaunchStatus(false,result.message);
             }
             return;
@@ -250,6 +260,7 @@ public final class JoyControls extends AccessibilityService {
         BuddyTaskStatus.set(ok?BuddyTaskStatus.Phase.APP_VERIFIED:BuddyTaskStatus.Phase.FAILED,ok?1:0,1);
         voiceQuietUntil=SystemClock.elapsedRealtime()+800;
         reactVoice(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2000);
+        if(ok)trace(LaunchTrace.RESULT_VISUAL);
         if(BuddyListenService.instance!=null){
             BuddyListenService.instance.markDiagnostic(ok?BuddyListenService.Diagnostic.FOREGROUND_VERIFIED:BuddyListenService.Diagnostic.REJECTED);
             BuddyListenService.instance.voiceStage(message,true);
@@ -373,6 +384,7 @@ public final class JoyControls extends AccessibilityService {
         updateOverlay();
     }
     private void enterProtectedWindow(){
+        trace(LaunchTrace.PROTECTED_ENTRY);
         BuddyTaskStatus.set(BuddyTaskStatus.Phase.PAUSED,0,0);
         protectedWindow=true;
         hideOverlayImmediate();
@@ -517,6 +529,7 @@ public final class JoyControls extends AccessibilityService {
                 if(stamp!=motionStamp)return;
                 if(!speechAllowed()){
                     if(rootPackage().isEmpty()&&launchReceipt!=null){suspendLaunchObservation();return;}
+                    trace(LaunchTrace.MOTION_CUTOFF);
                     if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
                     cancelVoiceWork();
                     if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
@@ -572,6 +585,7 @@ public final class JoyControls extends AccessibilityService {
         overlay.setMood(mood,status);
         if(millis>0)handler.postDelayed(()->{
             if(stamp==moodStamp&&!executing){
+                trace(LaunchTrace.RESULT_EXPIRE);
                 overlayTracker.onResultExpired(trackerStamp,
                     Session.pending==null?"Buddy • tap to talk • drag to move • hold to pause":"Buddy • tap to run approved action",
                     Session.pending!=null);
@@ -586,6 +600,7 @@ public final class JoyControls extends AccessibilityService {
         ++moodStamp;
         String desc=Session.pending==null?"Buddy • tap to talk • drag to move • hold to pause":"Buddy • tap to run approved action";
         BuddyFaceView.Mood m=Session.pending==null?BuddyFaceView.Mood.IDLE:BuddyFaceView.Mood.READY;
+        trace(LaunchTrace.RESET_IDLE);
         overlayTracker.showState(toVisualMood(m),toAssistantState(m),desc,false,false);
         overlay.setMood(m,desc);
     }
@@ -738,6 +753,7 @@ public final class JoyControls extends AccessibilityService {
                                     activeListenTtsToken=BuddyListenService.instance.onTtsStarted();
                                 }
                                 if(overlayTracker.onTtsStart(utteranceId,true)){
+                                    trace(LaunchTrace.TTS_START);
                                     overlay.setTtsSpeaking(true,0.6f);
                                 }
                             });
@@ -747,6 +763,7 @@ public final class JoyControls extends AccessibilityService {
                                 if(!overlayTracker.isActiveUtterance(utteranceId))return;
                                 long tok=activeListenTtsToken;
                                 activeListenTtsToken=-1L;
+                                trace(LaunchTrace.TTS_FINISH);
                                 overlayTracker.onTtsFinish(utteranceId);
                                 if(overlay!=null)overlay.setTtsSpeaking(false,0f);
                                 if(tok>=0&&BuddyListenService.instance!=null){
@@ -765,6 +782,7 @@ public final class JoyControls extends AccessibilityService {
         }
         if(statusReady&&VoiceFeedback.prepare(this,statusTts,prefs.getInt("language",0),true)){
             pendingSpeech=null;
+            trace(LaunchTrace.TTS_SUBMIT);
             String uttId=overlayTracker.beginTtsUtterance();
             if(BuddyListenService.instance!=null){
                 activeListenTtsToken=BuddyListenService.instance.onTtsStarted();
@@ -827,14 +845,15 @@ public final class JoyControls extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type=e.getEventType();
         if(type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED){
-            if(!protectedWindow&&!speechAllowed())enterProtectedWindow();
+            if(!protectedWindow&&!speechAllowed()){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();}
             return;
         }
         if(type!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
-        if(e.getPackageName()==null){++windowSequence;enterProtectedWindow();return;}
+        if(e.getPackageName()==null){trace(LaunchTrace.NULL_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;}
         String pkg=e.getPackageName().toString();
         long sequence=++windowSequence;
         if(protectedPackage(pkg)){
+            trace(LaunchTrace.PROTECTED_EVENT_CUTOFF);
             enterProtectedWindow();
             return;
         }
@@ -850,6 +869,7 @@ public final class JoyControls extends AccessibilityService {
         if(outcome==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION){
             suspendLaunchObservation();
         }else if(outcome==LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF){
+            trace(LaunchTrace.ACTIVE_ROOT_CUTOFF);
             enterProtectedWindow();
         }
         // A previously blocked event must not be cleared on stale root or unknown app.
