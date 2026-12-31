@@ -12,7 +12,7 @@ fixture=org.buddy.fixture.safdocs
 current="$(adb shell settings get secure enabled_accessibility_services | tr -d '\r')"
 case "$current" in
   "$package/com.vijay.joyride.JoyControls")
-    adb shell settings put secure enabled_accessibility_services ''
+    adb shell "settings put secure enabled_accessibility_services ''"
     adb shell settings put secure accessibility_enabled 0
     ;;
   null|'') ;;
