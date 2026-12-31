@@ -18,6 +18,19 @@ public final class ReviewReturnDraftTest{
         check(draft().onState(TARGET,TARGET,false,8100)==ReviewReturnDraft.Decision.CANCEL,"expired");
         check(!d.canShow(TARGET,true,104),"unsafe cannot show");
         check(d.onState(SOURCE,SOURCE,false,105)==ReviewReturnDraft.Decision.CANCEL,"back to source after target");
+        // Exact own overlay identity is not the same as the source Activity.
+        check(d.allowPanelEvent(SOURCE,12,TARGET,7,7,12,false),"attached own panel event");
+        check(!d.allowPanelEvent(SOURCE,8,TARGET,7,7,12,false),"own activity event rejected");
+        check(!d.allowPanelEvent(SOURCE,Integer.MAX_VALUE,TARGET,7,7,Integer.MAX_VALUE,false),"undefined equality rejected");
+        check(!d.allowPanelEvent(SOURCE,-1,TARGET,7,7,-1,false),"negative equality rejected");
+        check(!d.allowPanelEvent(SOURCE,7,TARGET,7,7,7,false),"panel cannot alias target");
+        check(!d.allowPanelEvent(SOURCE,12,"",7,7,12,false),"unknown active root rejected");
+        check(!d.allowPanelEvent(SOURCE,12,TARGET,9,7,12,false),"same package different root window rejected");
+        check(!d.allowPanelEvent(SOURCE,12,TARGET,7,7,12,true),"protected snapshot rejected");
+        check(!d.allowPanelEvent("other",12,TARGET,7,7,12,false),"other package cannot alias panel id");
+        check(!d.allowPanelEvent(null,12,TARGET,7,7,12,false),"null event rejected");
+        check(d.allowPanelEvent(TARGET,7,TARGET,7,7,12,false),"exact target event");
+        check(!d.allowPanelEvent(TARGET,6,TARGET,7,7,12,false),"other same-package target window rejected");
         System.out.println("ReviewReturnDraftTest: "+checks+" checks passed");
     }
 }

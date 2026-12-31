@@ -715,15 +715,31 @@ public final class LaunchRegression extends Instrumentation {
         return null;
     }
     private void tapInPlaceButton(String label)throws Exception{
-        final int[] center=main(()->{
-            View button=inPlaceButton(label);
-            if(button==null)throw new AssertionError("Visible in-place button missing: "+label);
-            android.graphics.Rect b=new android.graphics.Rect();
-            if(!button.getGlobalVisibleRect(b)||b.isEmpty())throw new AssertionError("Button not visible");
-            int[] location=new int[2];button.getLocationOnScreen(location);
-            return new int[]{location[0]+button.getWidth()/2,location[1]+button.getHeight()/2};
+        // Resolve only this attached visible review overlay. A disappearing panel
+        // must fail by node identity, never forward a physical coordinate to the app below.
+        final int panelId=main(()->{
+            View panel=inPlacePanel(),button=inPlaceButton(label);
+            if(panel==null||button==null||!panel.isAttachedToWindow()||!button.isAttachedToWindow())throw new AssertionError("Visible attached review button missing");
+            AccessibilityNodeInfo local=panel.createAccessibilityNodeInfo();
+            if(local==null)throw new AssertionError("Review panel node unavailable");
+            try{return local.getWindowId();}finally{local.recycle();}
         });
-        shell("input tap "+center[0]+" "+center[1]);
+        if(!ReviewReturnDraft.knownWindow(panelId))throw new AssertionError("Undefined review overlay window");
+        AccessibilityNodeInfo exact=null;
+        for(android.view.accessibility.AccessibilityWindowInfo window:ui.getWindows()){
+            if(window.getId()!=panelId||window.getType()!=android.view.accessibility.AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY)continue;
+            AccessibilityNodeInfo root=window.getRoot();
+            if(root==null||root.getWindowId()!=panelId||!NEW.contentEquals(root.getPackageName()==null?"":root.getPackageName()))continue;
+            for(AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText(label)){
+                if(node.getWindowId()!=panelId||!NEW.contentEquals(node.getPackageName()==null?"":node.getPackageName())||
+                    !label.contentEquals(node.getText()==null?"":node.getText())||!node.isVisibleToUser()||!node.isEnabled()||!node.isClickable()||
+                    !node.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK))continue;
+                if(exact!=null)throw new AssertionError("Ambiguous review button in exact overlay");
+                exact=node;
+            }
+        }
+        if(exact==null||!exact.performAction(AccessibilityNodeInfo.ACTION_CLICK))throw new AssertionError("Exact review overlay ACTION_CLICK refused: "+label);
+        Bundle evidence=new Bundle();evidence.putString("stream","PANEL NODE ACTION accepted: "+label+" overlayWindowId="+panelId+" (not coordinate touch)\n");sendStatus(0,evidence);
     }
     private void beginPlaybackReview(Activity activity,String label)throws Exception{
         tapCursor();clickText("Listen");
@@ -740,6 +756,7 @@ public final class LaunchRegression extends Instrumentation {
         Bundle result=new Bundle();
         final String pkg="org.buddy.fixture.playback";
         final ArrayDeque<String> transitions=new ArrayDeque<>();
+        final ArrayDeque<String> panelStateEvidence=new ArrayDeque<>();
         final java.util.function.Consumer<String> record=(value)->{
             if(transitions.size()>=80)transitions.removeFirst();
             transitions.addLast(SystemClock.elapsedRealtime()+" "+value);
@@ -752,6 +769,10 @@ public final class LaunchRegression extends Instrumentation {
             main(()->{
                 JoyControls.launchTraceObserver=t->record.accept("trace="+t+" pending="+(Session.pending!=null)+" capture="+Session.fresh());
                 JoyControls.launchWindowPackageObserver=p->record.accept("event="+p+" pending="+(Session.pending!=null));
+                JoyControls.reviewPanelEventObserver=info->{
+                    record.accept(info);
+                    if(info.contains("type=32 ")&&panelStateEvidence.size()<24)panelStateEvidence.addLast(info);
+                };
                 return null;
             });
             main(()->{MainActivity.manualEngines=fake;return null;});
@@ -766,7 +787,7 @@ public final class LaunchRegression extends Instrumentation {
             // Negative-path reviews are real UI interactions. No fixture operation may execute.
             beginPlaybackReview(activity,"Prepare clip");returnPlaybackReview(pkg);
             tapInPlaceButton("Cancel review");
-            waitFor("cancel removed review",()->inPlacePanel()==null&&Session.pending==null&&!Session.fresh());
+            waitFor("explicit cancel removed review",()->inPlacePanel()==null&&Session.pending==null&&!Session.fresh()&&BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.IDLE);
             check("explicit cancel left engine unchanged",main(()->engineStatus().startsWith("Engine EMPTY | accepted 0")&&playbackInstance.equals(playbackInstance())));
             for(String interrupt:new String[]{BANK,EXTRA}){
                 beginPlaybackReview(activity,"Prepare clip");returnPlaybackReview(pkg);
@@ -819,6 +840,9 @@ public final class LaunchRegression extends Instrumentation {
             }
             Thread.sleep(1000);
             check("five independent accepted operations, audio stopped, no listener or replay",main(()->engineStatus().startsWith("Engine STOPPED | accepted 5 | state 1")&&playbackInstance.equals(playbackInstance())&&Session.pending==null&&!fake.active&&BuddyListenService.instance==null));
+            Bundle evidence=new Bundle();
+            evidence.putString("stream","PANEL WINDOW STATE EVIDENCE (synthetic fixture): "+String.join("\n",panelStateEvidence)+"\n");
+            sendStatus(0,evidence);
             result.putString("stream","PLAYBACK DEMO PASSED: "+passed+" (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)\n");finish(-1,result);
         }catch(Throwable t){
             try{
@@ -827,7 +851,7 @@ public final class LaunchRegression extends Instrumentation {
             }catch(Throwable diagnosticFailure){Bundle diagnostic=new Bundle();diagnostic.putString("stream","PLAYBACK FAILURE DIAGNOSTIC ERROR: "+diagnosticFailure+"\n");sendStatus(0,diagnostic);}
             result.putString("stream","PLAYBACK DEMO FAILED: "+t+"\n");finish(0,result);
         }
-        finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
+        finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;JoyControls.reviewPanelEventObserver=null;MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
     }
     private boolean documentsUi(){
         AccessibilityNodeInfo root=ui.getRootInActiveWindow();

@@ -16,6 +16,8 @@ public final class JoyControls extends AccessibilityService {
     enum LaunchTrace { ACCEPT, REQUEST, NEUTRAL, TARGET_SEEN, VERIFY_OK, VERIFY_FAIL, RESULT_VISUAL, RESULT_EXPIRE, RESET_IDLE, NULL_EVENT_CUTOFF, PROTECTED_EVENT_CUTOFF, ACTIVE_ROOT_CUTOFF, CONTENT_CUTOFF, MOTION_CUTOFF, RECEIPT_CUTOFF, PROTECTED_ENTRY, TTS_SUBMIT, TTS_START, TTS_FINISH, TARGET_BLOCKED, REQUEST_REJECTED, RECEIPT_TIMEOUT, CREDENTIAL_MATCH, CREDENTIAL_SCAN_LIMIT, CREDENTIAL_NO_ROOT, REVIEW_BEGIN, REVIEW_INERT_CUTOFF, REVIEW_TIMEOUT_OR_UNSAFE, REVIEW_PANEL_VISIBLE, REVIEW_PANEL_EVENT_CUTOFF, REVIEW_RETURN_EVENT_CUTOFF, REVIEW_TARGET_REFUSED, REVIEW_APPROVAL_REFUSED, REVIEW_FRESH_ARMED, REVIEW_CANCEL }
     static java.util.function.Consumer<LaunchTrace> launchTraceObserver;
     static java.util.function.Consumer<String> launchWindowPackageObserver;
+    // Synthetic instrumentation only; no production logging or content fields.
+    static java.util.function.Consumer<String> reviewPanelEventObserver;
     private static void trace(LaunchTrace e){if(launchTraceObserver!=null)launchTraceObserver.accept(e);}
     private WindowManager wm;
     private BuddyFaceView overlay;
@@ -53,6 +55,7 @@ public final class JoyControls extends AccessibilityService {
     private ReviewReturnDraft reviewDraft;
     private LinearLayout reviewPanel;
     private long reviewPanelDeadline;
+    private int reviewTargetWindowId=-1;
     private final android.content.BroadcastReceiver reviewScreenOff=new android.content.BroadcastReceiver(){
         @Override public void onReceive(android.content.Context c,Intent i){
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){++windowSequence;enterProtectedWindow();}
@@ -709,7 +712,7 @@ public final class JoyControls extends AccessibilityService {
     }
     void cancelReviewReturn(){
         if(reviewDraft!=null)trace(LaunchTrace.REVIEW_CANCEL);
-        reviewDraft=null;reviewHandler.removeCallbacksAndMessages(null);reviewPanelDeadline=0;
+        reviewDraft=null;reviewHandler.removeCallbacksAndMessages(null);reviewPanelDeadline=0;reviewTargetWindowId=-1;
         LinearLayout old=reviewPanel;reviewPanel=null;
         if(old!=null&&wm!=null)try{wm.removeViewImmediate(old);}catch(RuntimeException ignored){}
     }
@@ -734,14 +737,32 @@ public final class JoyControls extends AccessibilityService {
         else{
             AccessibilityNodeInfo root=getRootInActiveWindow();
             if(root==null||root.getPackageName()==null){if(reviewPanel==null)suspendReviewReturn(draft);else enterProtectedWindow();}
-            else if(!active.contentEquals(root.getPackageName())||passwordVisible(root)){enterProtectedWindow();return;}
+            else if(!active.contentEquals(root.getPackageName())||(reviewPanel!=null&&root.getWindowId()!=reviewTargetWindowId)||passwordVisible(root)){enterProtectedWindow();return;}
             else if(reviewPanel==null&&draft.canShow(active,false,now))confirmSafeWindow(active,windowSequence,0);
         }
         if(reviewDraft==draft)reviewHandler.postDelayed(()->watchReview(draft),100);
     }
+    private int exactReviewRootId(ReviewReturnDraft draft){
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null||root.getPackageName()==null||!draft.pkg.contentEquals(root.getPackageName()))return -1;
+        int id=root.getWindowId();return ReviewReturnDraft.knownWindow(id)?id:-1;
+    }
     private boolean safeReviewTarget(ReviewReturnDraft draft){
-        if(reviewDraft!=draft||receiptDeviceUnsafe()||!draft.pkg.equals(rootPackage())||!voiceScreenAllowed())return false;
-        return draft.pkg.equals(rootPackage());
+        if(reviewDraft!=draft||receiptDeviceUnsafe())return false;
+        int before=exactReviewRootId(draft);
+        if(!ReviewReturnDraft.knownWindow(before)||(reviewPanel!=null&&before!=reviewTargetWindowId)||!voiceScreenAllowed())return false;
+        return before==exactReviewRootId(draft);
+    }
+    private int attachedReviewPanelId(){
+        LinearLayout panel=reviewPanel;
+        if(panel==null||!panel.isAttachedToWindow()||!panel.isShown()||panel.getWindowToken()==null)return -1;
+        // Own local View metadata, not broad getWindows or external event node contents.
+        AccessibilityNodeInfo local=panel.createAccessibilityNodeInfo();
+        if(local==null)return -1;
+        try{
+            int id=local.getWindowId();
+            return panel==reviewPanel&&getPackageName().contentEquals(local.getPackageName()==null?"":local.getPackageName())&&ReviewReturnDraft.knownWindow(id)?id:-1;
+        }finally{local.recycle();}
     }
     private Session.Action reviewAction(ReviewReturnDraft draft){
         return new Session.Action(draft.kind,draft.target,draft.value,draft.pkg);
@@ -757,6 +778,8 @@ public final class JoyControls extends AccessibilityService {
     private void showInPlaceReview(ReviewReturnDraft draft){
         if(reviewDraft!=draft||reviewPanel!=null||!draft.canShow(rootPackage(),receiptDeviceUnsafe(),SystemClock.elapsedRealtime()))return;
         if(!uniqueReviewTarget(draft)){trace(LaunchTrace.REVIEW_TARGET_REFUSED);enterProtectedWindow();return;}
+        int rootId=exactReviewRootId(draft);
+        if(!ReviewReturnDraft.knownWindow(rootId)||!safeReviewTarget(draft)||rootId!=exactReviewRootId(draft)){enterProtectedWindow();return;}
         LinearLayout panel=new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(12),dp(8),dp(12),dp(8));
         panel.setBackgroundColor(android.graphics.Color.rgb(24,44,55));
@@ -775,7 +798,7 @@ public final class JoyControls extends AccessibilityService {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT);
         params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;params.y=dp(24);params.setTitle("Buddy in-place review");
-        reviewPanel=panel;reviewPanelDeadline=SystemClock.elapsedRealtime()+ReviewReturnDraft.REVIEW_MS;
+        reviewTargetWindowId=rootId;reviewPanel=panel;reviewPanelDeadline=SystemClock.elapsedRealtime()+ReviewReturnDraft.REVIEW_MS;
         try{wm.addView(panel,params);}catch(RuntimeException e){enterProtectedWindow();return;}
         trace(LaunchTrace.REVIEW_PANEL_VISIBLE);BuddyTaskStatus.set(BuddyTaskStatus.Phase.REVIEW,0,1);
     }
@@ -785,9 +808,10 @@ public final class JoyControls extends AccessibilityService {
             trace(LaunchTrace.REVIEW_APPROVAL_REFUSED);enterProtectedWindow();return;
         }
         Session.Action action=reviewAction(draft);
+        int originalWindow=reviewTargetWindowId;
         // Consume identity before removing panel. No callback can recreate draft or grant.
         cancelReviewReturn();
-        if(receiptDeviceUnsafe()||!action.pkg.equals(rootPackage())||!voiceScreenAllowed()||overlay==null||!overlay.isShown()){trace(LaunchTrace.REVIEW_APPROVAL_REFUSED);enterProtectedWindow();return;}
+        if(receiptDeviceUnsafe()||originalWindow!=exactReviewRootId(draft)||!voiceScreenAllowed()||originalWindow!=exactReviewRootId(draft)||overlay==null||!overlay.isShown()){trace(LaunchTrace.REVIEW_APPROVAL_REFUSED);enterProtectedWindow();return;}
         // Fresh capture and grant exist only after a real approval in the original app.
         Session.clearCapture();Session.clearAction();Session.packageName=action.pkg;Session.capturedAt=SystemClock.elapsedRealtime();
         Session.pending=action;Session.expiresAt=Session.capturedAt+45000;trace(LaunchTrace.REVIEW_FRESH_ARMED);
@@ -1040,13 +1064,18 @@ public final class JoyControls extends AccessibilityService {
             boolean unsafe=receiptDeviceUnsafe()||event==null||protectedPackage(event)||
                 (!active.isEmpty()&&protectedPackage(active));
             if(reviewPanel!=null){
-                // Own nonfocusable review panel may emit content events; only those with
-                // exact safe active target survive. A source window-state event is ambiguous
-                // (could be real foreground switch), so discard rather than guess.
-                if(unsafe||!draft.pkg.equals(active)||(!draft.pkg.equals(event)&&!draft.source.equals(event))||
-                    (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED&&!draft.pkg.equals(event))||!safeReviewTarget(draft)){
-                    trace(LaunchTrace.REVIEW_PANEL_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;
+                int eventId=e.getWindowId(),activeId=exactReviewRootId(draft),panelId=attachedReviewPanelId();
+                boolean allowed=draft.allowPanelEvent(event,eventId,active,activeId,reviewTargetWindowId,panelId,unsafe)&&safeReviewTarget(draft);
+                // State/own/failure metadata only, attached by synthetic instrumentation.
+                if(reviewPanelEventObserver!=null&&(!allowed||type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||draft.source.equals(event))){
+                    String category=active.isEmpty()?"UNKNOWN":draft.pkg.equals(active)?"TARGET":draft.source.equals(active)?"OWN":protectedPackage(active)?"PROTECTED":"OTHER";
+                    reviewPanelEventObserver.accept("panelEvent type="+type+" eventPkg="+event+" eventId="+eventId+
+                        " root="+category+" rootId="+activeId+" expectedRootId="+reviewTargetWindowId+" panelId="+panelId+" unsafe="+unsafe+" allowed="+allowed);
                 }
+                if(!allowed){trace(LaunchTrace.REVIEW_PANEL_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;}
+                // This exact own nonfocusable panel event is not a foreground transition.
+                // Never use this exception to restore mic, action, or capture.
+                if(draft.source.equals(event))return;
             }else if(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){
                 ReviewReturnDraft.Decision decision=draft.onState(event,active,unsafe,SystemClock.elapsedRealtime());
                 if(decision==ReviewReturnDraft.Decision.CANCEL){trace(LaunchTrace.REVIEW_RETURN_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;}
