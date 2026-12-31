@@ -53,12 +53,32 @@ if [ "$inst" -ne 0 ] || [ "$record" -ne 0 ] || ! grep -Fxq 'INSTRUMENTATION_RESU
 fi
 adb pull "$remote" youtube-demo-unverified.mp4
 adb shell rm -f "$remote"
+# Android 16 screenrecord includes two native mett data/metadata tracks.
+# Reject audio or any unexpected stream. Copy just the original video packets
+# into a clean delivery MP4; never re-encode, synthesize, or alter any frames.
 ffprobe -v error -show_streams -show_format -of json youtube-demo-unverified.mp4 > youtube-demo-probe.json
-python3 - <<'PY'
+python3 - <<'PYCODE'
+import json
+p=json.load(open('youtube-demo-probe.json')); s=p['streams']
+assert sum(x['codec_type']=='video' for x in s)==1
+assert all(x['codec_type']=='video' or (x['codec_type']=='data' and x.get('codec_tag_string')=='mett' and x.get('tags',{}).get('handler_name')=='MetadHandle') for x in s)
+assert float(p['format']['duration'])>=3
+PYCODE
+cat youtube-demo-probe.json >> youtube-demo-recorder.txt
+sha256sum youtube-demo-unverified.mp4 | tee -a youtube-demo-recorder.txt
+ffmpeg -v error -xerror -i youtube-demo-unverified.mp4 -map 0:v:0 -an -sn -dn -map_metadata -1 -map_chapters -1 -c:v copy -movflags +faststart youtube-demo-clean.mp4
+# Independently compare decoded frame hashes and timestamps; the visual proof
+# cannot change due to stripping the screenrecorder's metadata tracks.
+ffmpeg -v error -xerror -i youtube-demo-unverified.mp4 -map 0:v:0 -fps_mode passthrough -enc_time_base 1:90000 -f framemd5 youtube-demo-original.frames
+ffmpeg -v error -xerror -i youtube-demo-clean.mp4 -map 0:v:0 -fps_mode passthrough -enc_time_base 1:90000 -f framemd5 youtube-demo-clean.frames
+cmp youtube-demo-original.frames youtube-demo-clean.frames
+echo 'Raw vs clean decoded frame hashes and timestamps identical' | tee -a youtube-demo-recorder.txt
+ffprobe -v error -show_streams -show_format -of json youtube-demo-clean.mp4 > youtube-demo-probe.json
+python3 - <<'PYCODE'
 import json
 p=json.load(open('youtube-demo-probe.json')); s=p['streams']; assert len(s)==1 and s[0]['codec_type']=='video' and float(p['format']['duration'])>=3
-PY
-ffmpeg -v error -xerror -i youtube-demo-unverified.mp4 -f null -
-mv youtube-demo-unverified.mp4 Buddy-B26-YouTube-demo.mp4
+PYCODE
+ffmpeg -v error -xerror -i youtube-demo-clean.mp4 -f null -
+mv youtube-demo-clean.mp4 Buddy-B26-YouTube-demo.mp4
 sha256sum Buddy-B26-YouTube-demo.mp4 | tee youtube-demo.sha256
 echo 'YOUTUBE DEMO PASSED: official app foreground and stop proven; silent actual emulator capture; transcript injected, not acoustic ASR or physical HONOR' | tee youtube-demo-status.txt
