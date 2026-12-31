@@ -30,6 +30,23 @@ public final class LaunchSafetyRegressionTest {
         check(LaunchTransitionPolicy.classify(false, false, false, false, false)
             == LaunchTransitionPolicy.Outcome.SAFE_SAME, "safe window stays safe");
 
+        // Actual cold launch receipt: only passive verification through exact source/target
+        // root races, never paper over a protected/credential/lock verdict.
+        final String source="org.buddy.fixture.notebookextra", target="com.google.android.youtube";
+        check(LaunchTransitionPolicy.PASSIVE_RECEIPT_MS==6000L, "bounded passive cold-start receipt");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,source,"",false)==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION,"source root disappears");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,target,"",false)==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION,"target root disappears");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,"",target,false)==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION,"target first appears");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,source,target,false)==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION,"refresh changed exact root");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,target,target,false)==LaunchTransitionPolicy.Outcome.SAFE_SAME,"same exact target");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,source,"com.example.bank",false)==LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF,"bank unexpected root");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,"unknown","",false)==LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF,"unknown root followed by absence");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,source,"",true)==LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF,"credential/lock verdict survives blank root");
+        check(LaunchTransitionPolicy.receiptSnapshot("",target,"","",false)==LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF,"no source receipt");
+        check(LaunchTransitionPolicy.receiptSnapshot(source,target,null,target,false)==LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF,"null package sample");
+        check(!LaunchTransitionPolicy.receiptExpired(5999,6000),"receipt valid before deadline");
+        check(LaunchTransitionPolicy.receiptExpired(6000,6000),"receipt expires exactly at deadline");
+        check(LaunchTransitionPolicy.receiptExpired(6001,6000),"expired receipt never extends");
         // 2. Bounded protected polling backoff
         check(LaunchTransitionPolicy.nextProtectedDelayMs(0) == 500L, "backoff floor");
         check(LaunchTransitionPolicy.nextProtectedDelayMs(500L) == 1000L, "backoff 1");

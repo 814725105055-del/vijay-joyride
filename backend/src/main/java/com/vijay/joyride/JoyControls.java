@@ -84,7 +84,7 @@ public final class JoyControls extends AccessibilityService {
         if(overlay!=null)overlay.hideImmediately();
     }
     private boolean protectedPackage(String pkg){
-        return pkg==null||pkg.isEmpty()||SafetyGate.blockedApp(this,pkg,"")||SafetyGate.browser(this,pkg);
+        return pkg==null||pkg.isEmpty()||pkg.contains("permissioncontroller")||pkg.contains("packageinstaller")||SafetyGate.blockedApp(this,pkg,"")||SafetyGate.browser(this,pkg);
     }
     boolean voiceAllowed(){
         android.app.KeyguardManager kg=getSystemService(android.app.KeyguardManager.class);
@@ -181,6 +181,7 @@ public final class JoyControls extends AccessibilityService {
                 return;
             }
             final String source=rootPackage();
+            if(source.isEmpty()||protectedPackage(source)||receiptDeviceUnsafe()){enterProtectedWindow();return;}
             if(!AppLauncher.open(this,target)){
                 trace(LaunchTrace.REQUEST_REJECTED);
                 activeToolCall=null;checkingLaunch=false;voiceLaunchStatus(false,"Android did not accept the app launch.");return;
@@ -191,7 +192,7 @@ public final class JoyControls extends AccessibilityService {
             }
             trace(LaunchTrace.REQUEST);
             launchReceipt=target;receiptSource=source;
-            receiptDeadline=SystemClock.elapsedRealtime()+3500;
+            receiptDeadline=SystemClock.elapsedRealtime()+LaunchTransitionPolicy.PASSIVE_RECEIPT_MS;
             observeVoiceLaunch(target);
         },320);
     }
@@ -222,9 +223,29 @@ public final class JoyControls extends AccessibilityService {
         }
         handler.postDelayed(()->observeVoiceLaunch(receipt),100);
     }
+    private boolean receiptDeviceUnsafe(){
+        android.app.KeyguardManager kg=getSystemService(android.app.KeyguardManager.class);
+        android.os.PowerManager pm=getSystemService(android.os.PowerManager.class);
+        return paused||(kg!=null&&kg.isDeviceLocked())||(pm!=null&&!pm.isInteractive());
+    }
+    private LaunchTransitionPolicy.Outcome checkReceiptSnapshot(AppLauncher.Entry receipt,String first){
+        final LaunchTransitionPolicy.Outcome cutoff=LaunchTransitionPolicy.Outcome.PROTECTED_CUTOFF;
+        if(launchReceipt!=receipt||receiptDeviceUnsafe()||LaunchTransitionPolicy.receiptExpired(SystemClock.elapsedRealtime(),receiptDeadline))return cutoff;
+        if(!first.isEmpty()&&protectedPackage(first))return cutoff;
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        String now=root==null||root.getPackageName()==null?"":root.getPackageName().toString();
+        LaunchTransitionPolicy.Outcome stage=LaunchTransitionPolicy.receiptSnapshot(receiptSource,receipt.packageName,first,now,(!now.isEmpty()&&protectedPackage(now))||receiptDeviceUnsafe());
+        if(stage!=LaunchTransitionPolicy.Outcome.SAFE_SAME)return stage;
+        // Only scan a known, equal, safe source/target root. Credential or scan-limit
+        // cutoff overrides any later absence: do not retain the receipt in that case.
+        if(passwordVisible(root))return cutoff;
+        String finalPkg=rootPackage();
+        return LaunchTransitionPolicy.receiptSnapshot(receiptSource,receipt.packageName,now,finalPkg,(!finalPkg.isEmpty()&&protectedPackage(finalPkg))||receiptDeviceUnsafe());
+    }
     private void observeVoiceLaunch(AppLauncher.Entry receipt){
         if(launchReceipt!=receipt)return;
-        if(paused||SystemClock.elapsedRealtime()>receiptDeadline){
+        if(receiptDeviceUnsafe()){enterProtectedWindow();return;}
+        if(LaunchTransitionPolicy.receiptExpired(SystemClock.elapsedRealtime(),receiptDeadline)){
             trace(LaunchTrace.RECEIPT_TIMEOUT);
             activeToolCall=null;launchReceipt=null;receiptSource=null;checkingLaunch=false;
             if(speechAllowed()&&!paused)voiceLaunchStatus(false,"Launch requested, but target foreground not verified.");
@@ -239,7 +260,9 @@ public final class JoyControls extends AccessibilityService {
             handler.postDelayed(()->observeVoiceLaunch(receipt),100);
             return;
         }
-        if(!speechAllowed()){trace(LaunchTrace.RECEIPT_CUTOFF);enterProtectedWindow();return;}
+        LaunchTransitionPolicy.Outcome checked=checkReceiptSnapshot(receipt,active);
+        if(checked==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION){suspendLaunchObservation();return;}
+        if(checked!=LaunchTransitionPolicy.Outcome.SAFE_SAME){trace(LaunchTrace.RECEIPT_CUTOFF);enterProtectedWindow();return;}
         if(receipt.packageName.equals(active)){
             trace(LaunchTrace.TARGET_SEEN);
             BuddyToolRouter.ToolCall call=activeToolCall;
@@ -399,11 +422,22 @@ public final class JoyControls extends AccessibilityService {
         if(sequence!=windowSequence)return;
         String active=rootPackage();
         if(!protectedPackage(active)&&active.equals(eventPackage)){
+            // A pending receipt may survive only exact source/target transitions.
+            // Never clear the latch while the safe root is unconfirmed.
+            AppLauncher.Entry receipt=launchReceipt;
+            if(receipt!=null){
+                LaunchTransitionPolicy.Outcome checked=checkReceiptSnapshot(receipt,active);
+                if(checked==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION){
+                    suspendLaunchObservation();
+                    if(retries>0)handler.postDelayed(()->confirmSafeWindow(eventPackage,sequence,retries-1),100);
+                    return;
+                }
+                if(checked!=LaunchTransitionPolicy.Outcome.SAFE_SAME){enterProtectedWindow();return;}
+            }
             protectedWindow=false;
             boolean safe=speechAllowed();
             if(!safe){
-                if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
-                cancelVoiceWork();
+                enterProtectedWindow();return;
             }else if(overlay!=null&&!paused){
                 if(overlay.getVisibility()!=View.VISIBLE){moveTo(anchorX,anchorY);overlay.setVisibility(View.VISIBLE);}
             }
@@ -531,8 +565,17 @@ public final class JoyControls extends AccessibilityService {
         motionFrame=new Runnable(){
             @Override public void run(){
                 if(stamp!=motionStamp)return;
-                if(!speechAllowed()){
-                    if(rootPackage().isEmpty()&&launchReceipt!=null){suspendLaunchObservation();return;}
+                AppLauncher.Entry pending=launchReceipt;
+                if(pending!=null){
+                    if(protectedWindow){
+                        if(receiptDeviceUnsafe()){trace(LaunchTrace.MOTION_CUTOFF);enterProtectedWindow();}
+                        else cancelVoiceMotion(false);
+                        return;
+                    }
+                    LaunchTransitionPolicy.Outcome checked=checkReceiptSnapshot(pending,rootPackage());
+                    if(checked==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION){suspendLaunchObservation();return;}
+                    if(checked!=LaunchTransitionPolicy.Outcome.SAFE_SAME){trace(LaunchTrace.MOTION_CUTOFF);enterProtectedWindow();return;}
+                }else if(!speechAllowed()){
                     trace(LaunchTrace.MOTION_CUTOFF);
                     if(overlay!=null)overlay.setVisibility(View.INVISIBLE);
                     cancelVoiceWork();
@@ -650,6 +693,10 @@ public final class JoyControls extends AccessibilityService {
         if(!voiceAllowed())return true;
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root==null){trace(LaunchTrace.CREDENTIAL_NO_ROOT);return true;}
+        if(root.getPackageName()==null||protectedPackage(root.getPackageName().toString()))return true;
+        return passwordVisible(root);
+    }
+    private boolean passwordVisible(AccessibilityNodeInfo root) {
         ArrayList<AccessibilityNodeInfo> queue=new ArrayList<>();
         queue.add(root);
         for(int i=0;i<queue.size();i++){
@@ -849,7 +896,24 @@ public final class JoyControls extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type=e.getEventType();
         if(type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED){
-            if(!protectedWindow&&!speechAllowed()){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();}
+            AppLauncher.Entry pending=launchReceipt;
+            if(pending!=null){
+                String eventPkg=e.getPackageName()==null?"":e.getPackageName().toString();
+                if(protectedPackage(eventPkg)){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();return;}
+                if(protectedWindow){
+                    String active=rootPackage();
+                    if(receiptDeviceUnsafe()||(!active.isEmpty()&&(protectedPackage(active)||!LaunchTransitionPolicy.expectedReceiptPackage(active,receiptSource,pending.packageName)))){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();}
+                    // Only a confirmed matching state event can reopen the latch.
+                    return;
+                }
+                LaunchTransitionPolicy.Outcome checked=checkReceiptSnapshot(pending,rootPackage());
+                if(checked==LaunchTransitionPolicy.Outcome.NEUTRAL_TRANSITION){
+                    // Unrelated events cannot authorize a neutral receipt.
+                    if(!LaunchTransitionPolicy.expectedReceiptPackage(eventPkg,receiptSource,pending.packageName)){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();return;}
+                    suspendLaunchObservation();return;
+                }
+                if(checked!=LaunchTransitionPolicy.Outcome.SAFE_SAME){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();}
+            }else if(!protectedWindow&&!speechAllowed()){trace(LaunchTrace.CONTENT_CUTOFF);enterProtectedWindow();}
             return;
         }
         if(type!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
@@ -864,6 +928,9 @@ public final class JoyControls extends AccessibilityService {
         }
         String active=rootPackage();
         boolean matchesReceipt=launchReceipt!=null&&(pkg.equals(launchReceipt.packageName)||pkg.equals(receiptSource));
+        if(launchReceipt!=null&&(receiptDeviceUnsafe()||(!active.isEmpty()&&!LaunchTransitionPolicy.expectedReceiptPackage(active,receiptSource,launchReceipt.packageName)))){
+            trace(LaunchTrace.ACTIVE_ROOT_CUTOFF);enterProtectedWindow();return;
+        }
         LaunchTransitionPolicy.Outcome outcome=LaunchTransitionPolicy.classify(
             launchReceipt!=null,
             active.isEmpty(),
@@ -878,7 +945,7 @@ public final class JoyControls extends AccessibilityService {
             enterProtectedWindow();
         }
         // A previously blocked event must not be cleared on stale root or unknown app.
-        if(protectedWindow||pkg.equals(rootPackage()))confirmSafeWindow(pkg,sequence,50);
+        if(protectedWindow||matchesReceipt||pkg.equals(rootPackage()))confirmSafeWindow(pkg,sequence,50);
         else if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
     }
     private String packageLabel(String pkg){
