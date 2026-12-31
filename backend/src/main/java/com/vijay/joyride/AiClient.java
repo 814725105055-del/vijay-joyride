@@ -74,7 +74,7 @@ final class AiClient {
                         if (out.size() + n > MAX_ENVELOPE_BYTES) throw new IOException("Response too large.");
                         out.write(buf, 0, n);
                     }
-                    return new HttpReply(status, out.toString(StandardCharsets.UTF_8), false);
+                    return new HttpReply(status, new String(out.toByteArray(), StandardCharsets.UTF_8), false);
                 }
             } finally {
                 c.disconnect();
