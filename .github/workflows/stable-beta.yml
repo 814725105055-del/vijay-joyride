@@ -145,16 +145,13 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          avd-name: buddy-b24-api34
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
           disable-animations: true
           script: |
             set -e
-            ! adb shell pm path com.vijay.joyride.beta | grep -q '^package:'
-            adb install Buddy-B20-debug.apk | tee clean-install-android14.txt
-            grep -Fx Success clean-install-android14.txt
-            adb shell am start -W -n com.vijay.joyride.beta/com.vijay.joyride.MainActivity | tee clean-launch-android14.txt
-            grep -F 'Status: ok' clean-launch-android14.txt
-            adb shell pm path com.vijay.joyride.beta | grep '^package:'
+            bash tests/android14_clean_launch.sh
+            grep -Fx 'Status: ok' clean-launch-android14.txt
             adb uninstall com.vijay.joyride.beta
             python3 tests/beta_upgrade.py Buddy-seed.apk Buddy-B20-debug.apk > beta-upgrade.txt
             cat beta-upgrade.txt
@@ -248,6 +245,9 @@ jobs:
             coexistence.txt
             clean-install-android14.txt
             clean-launch-android14.txt
+            android14-readiness.txt
+            clean-launch-android14-attempt*.txt
+            android14-fork-diagnostics.txt
             beta-upgrade.txt
             seed-signature.txt
             seed-sha256.txt
