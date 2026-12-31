@@ -270,6 +270,9 @@ jobs:
             youtube-demo-recorder.txt
             youtube-demo-probe.json
             youtube-demo-package.txt
+            youtube-demo-failure-activity.txt
+            youtube-demo-failure-screen.png
+            youtube-demo-failure-crash.txt
             Buddy-B26-YouTube-demo.mp4
             compat-api*.txt
             compat-runtime-api*.txt

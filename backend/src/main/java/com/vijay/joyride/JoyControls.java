@@ -13,8 +13,9 @@ import java.util.List;
 public final class JoyControls extends AccessibilityService {
     static JoyControls instance;
     // Instrumentation-only observer. Null in normal app; no production log/state retention.
-    enum LaunchTrace { ACCEPT, REQUEST, NEUTRAL, TARGET_SEEN, VERIFY_OK, VERIFY_FAIL, RESULT_VISUAL, RESULT_EXPIRE, RESET_IDLE, NULL_EVENT_CUTOFF, PROTECTED_EVENT_CUTOFF, ACTIVE_ROOT_CUTOFF, CONTENT_CUTOFF, MOTION_CUTOFF, RECEIPT_CUTOFF, PROTECTED_ENTRY, TTS_SUBMIT, TTS_START, TTS_FINISH }
+    enum LaunchTrace { ACCEPT, REQUEST, NEUTRAL, TARGET_SEEN, VERIFY_OK, VERIFY_FAIL, RESULT_VISUAL, RESULT_EXPIRE, RESET_IDLE, NULL_EVENT_CUTOFF, PROTECTED_EVENT_CUTOFF, ACTIVE_ROOT_CUTOFF, CONTENT_CUTOFF, MOTION_CUTOFF, RECEIPT_CUTOFF, PROTECTED_ENTRY, TTS_SUBMIT, TTS_START, TTS_FINISH, TARGET_BLOCKED, REQUEST_REJECTED, RECEIPT_TIMEOUT, CREDENTIAL_MATCH, CREDENTIAL_SCAN_LIMIT, CREDENTIAL_NO_ROOT }
     static java.util.function.Consumer<LaunchTrace> launchTraceObserver;
+    static java.util.function.Consumer<String> launchWindowPackageObserver;
     private static void trace(LaunchTrace e){if(launchTraceObserver!=null)launchTraceObserver.accept(e);}
     private WindowManager wm;
     private BuddyFaceView overlay;
@@ -155,6 +156,7 @@ public final class JoyControls extends AccessibilityService {
         }
         AppLauncher.Entry target=matches.get(0);
         if(SafetyGate.screenBlocked(this,target.packageName)||PrivacyPolicy.credentials(target.label)||AppSafety.sensitiveText(target.label)){
+            trace(LaunchTrace.TARGET_BLOCKED);
             voiceLaunchStatus(false,"Protected app excluded. Nothing opened.");
             return;
         }
@@ -180,6 +182,7 @@ public final class JoyControls extends AccessibilityService {
             }
             final String source=rootPackage();
             if(!AppLauncher.open(this,target)){
+                trace(LaunchTrace.REQUEST_REJECTED);
                 activeToolCall=null;checkingLaunch=false;voiceLaunchStatus(false,"Android did not accept the app launch.");return;
             }
             if(BuddyListenService.instance!=null){
@@ -222,6 +225,7 @@ public final class JoyControls extends AccessibilityService {
     private void observeVoiceLaunch(AppLauncher.Entry receipt){
         if(launchReceipt!=receipt)return;
         if(paused||SystemClock.elapsedRealtime()>receiptDeadline){
+            trace(LaunchTrace.RECEIPT_TIMEOUT);
             activeToolCall=null;launchReceipt=null;receiptSource=null;checkingLaunch=false;
             if(speechAllowed()&&!paused)voiceLaunchStatus(false,"Launch requested, but target foreground not verified.");
             return;
@@ -645,7 +649,7 @@ public final class JoyControls extends AccessibilityService {
         // Never cache or reuse a negative safety verdict across content changes.
         if(!voiceAllowed())return true;
         AccessibilityNodeInfo root=getRootInActiveWindow();
-        if(root==null)return true;
+        if(root==null){trace(LaunchTrace.CREDENTIAL_NO_ROOT);return true;}
         ArrayList<AccessibilityNodeInfo> queue=new ArrayList<>();
         queue.add(root);
         for(int i=0;i<queue.size();i++){
@@ -654,13 +658,13 @@ public final class JoyControls extends AccessibilityService {
                 CharSequence t=n.getText(), d=n.getContentDescription();
                 String ts=t==null?"":t.toString(), ds=d==null?"":d.toString();
                 if(n.isPassword()||PrivacyPolicy.credentials(ts)||PrivacyPolicy.credentials(ds)
-                    ||AppSafety.sensitiveText(ts)||AppSafety.sensitiveText(ds))return true;
+                    ||AppSafety.sensitiveText(ts)||AppSafety.sensitiveText(ds)){trace(LaunchTrace.CREDENTIAL_MATCH);return true;}
             }
             int childCount=n.getChildCount();
             for(int j=0;j<childCount;j++){
                 AccessibilityNodeInfo child=n.getChild(j);
                 if(child==null)continue;
-                if(queue.size()>=MAX_PASSWORD_SCAN_NODES)return true; // fail closed on truncated scan
+                if(queue.size()>=MAX_PASSWORD_SCAN_NODES){trace(LaunchTrace.CREDENTIAL_SCAN_LIMIT);return true;} // fail closed on truncated scan
                 queue.add(child);
             }
         }
@@ -851,6 +855,7 @@ public final class JoyControls extends AccessibilityService {
         if(type!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
         if(e.getPackageName()==null){trace(LaunchTrace.NULL_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;}
         String pkg=e.getPackageName().toString();
+        if(launchWindowPackageObserver!=null)launchWindowPackageObserver.accept(pkg);
         long sequence=++windowSequence;
         if(protectedPackage(pkg)){
             trace(LaunchTrace.PROTECTED_EVENT_CUTOFF);

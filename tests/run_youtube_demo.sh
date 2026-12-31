@@ -20,6 +20,11 @@ sleep 1
 set +e
 adb shell am instrument -w -r -e youtubeDemo true com.vijay.joyride.beta.test/com.vijay.joyride.LaunchRegression | tee youtube-demo.txt
 inst=${PIPESTATUS[0]}
+if [ "$inst" -ne 0 ] || ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=YOUTUBE DEMO PASSED: 3 (official installed app, injected transcript, not ASR or physical)' youtube-demo.txt; then
+  adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity|mTopResumedActivity)' | head -5 > youtube-demo-failure-activity.txt
+  adb exec-out screencap -p > youtube-demo-failure-screen.png
+  adb logcat -b crash -d -t 80 > youtube-demo-failure-crash.txt
+fi
 # Return to Home only after observed foreground/stop; do not interact with any YouTube content.
 adb shell input keyevent KEYCODE_HOME
 wait "$rec"

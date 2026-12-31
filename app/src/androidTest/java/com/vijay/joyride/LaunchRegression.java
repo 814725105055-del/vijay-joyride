@@ -538,6 +538,8 @@ public final class LaunchRegression extends Instrumentation {
     private void runYouTubeDemo(){
         Bundle result=new Bundle();
         final String yt="com.google.android.youtube";
+        final ArrayList<String> events=new ArrayList<>();
+        final long[] t0={0};
         try{
             ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             if(!("package:"+yt).equals(shellText("pm list packages -s "+yt)))throw new AssertionError("Official preinstalled YouTube package missing");
@@ -551,6 +553,11 @@ public final class LaunchRegression extends Instrumentation {
                 List<AppLauncher.Entry> entries=AppLauncher.findForVoice(JoyControls.instance,"YouTube");
                 return entries.size()==1&&yt.equals(entries.get(0).packageName)&&EXTRA.equals(foreground());
             }));
+            Bundle preflight=new Bundle();
+            preflight.putString("stream",main(()->"YOUTUBE target preflight: financialOrUnknown="+SafetyGate.blockedApp(JoyControls.instance,yt,"")+" arbitraryBrowser="+SafetyGate.browser(JoyControls.instance,yt)+"\n"));sendStatus(0,preflight);
+            main(()->{t0[0]=SystemClock.elapsedRealtime();JoyControls.launchTraceObserver=e->{
+                if(events.size()<48)events.add((SystemClock.elapsedRealtime()-t0[0])+"ms "+e+" root="+foreground()+" diagnostic="+(BuddyListenService.instance==null?"none":BuddyListenService.instance.diagnostic())+" active="+fake.active);
+            };JoyControls.launchWindowPackageObserver=pkg->{if(events.size()<48)events.add((SystemClock.elapsedRealtime()-t0[0])+"ms WINDOW_EVENT package="+pkg+" root="+foreground());};return null;});
             inject("Buddy, go to YouTube");
             waitFor("actual YouTube verified foreground",()->yt.equals(foreground())&&BuddyListenService.instance!=null&&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.FOREGROUND_VERIFIED);
             check("real official YouTube foreground observed from exact injected command",true);
@@ -561,7 +568,18 @@ public final class LaunchRegression extends Instrumentation {
             main(()->{BuddyListenService.engines=BuddyListenService.ANDROID_ENGINES;return null;});
             result.putString("stream","YOUTUBE DEMO PASSED: 3 (official installed app, injected transcript, not ASR or physical)\n");
             finish(-1,result);
-        }catch(Throwable t){result.putString("stream","YOUTUBE DEMO FAILED: "+t+"\n");finish(0,result);}
+        }catch(Throwable t){
+            Bundle evidence=new Bundle();
+            try{
+                String state=main(()->"root="+foreground()+" diagnostic="+(BuddyListenService.instance==null?"none":BuddyListenService.instance.diagnostic())+" active="+fake.active+" events="+events);
+                // Component metadata only from the disposable emulator; no screen content or intents.
+                String activity=shellText("dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity|mTopResumedActivity)' | head -5");
+                evidence.putString("stream","YOUTUBE failure diagnostic: "+state+"\nResumed activity metadata: "+activity+"\n");
+            }catch(Throwable d){evidence.putString("stream","YOUTUBE diagnostic unavailable: "+d.getClass().getSimpleName()+"\n");}
+            sendStatus(0,evidence);
+            result.putString("stream","YOUTUBE DEMO FAILED: "+t+"\n");finish(0,result);
+        }finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;return null;});}catch(Exception ignored){}}
+
     }
     @Override public void onStart(){
         if(youtubeDemo){runYouTubeDemo();return;}
