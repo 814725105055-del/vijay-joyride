@@ -15,6 +15,7 @@ android {
         notebookextra { dimension 'fixture'; applicationIdSuffix '.notebookextra'; manifestPlaceholders = [fixtureLabel: 'Sample Notebook Extra'] }
         protectedwindow { dimension 'fixture'; applicationIdSuffix '.protectedwindow'; manifestPlaceholders = [fixtureLabel: 'Sample Bank'] }
         safdocs { dimension 'fixture'; applicationIdSuffix '.safdocs'; manifestPlaceholders = [fixtureLabel: 'Buddy SAF Fixture'] }
+        playback { dimension 'fixture'; applicationIdSuffix '.playback'; manifestPlaceholders = [fixtureLabel: 'Buddy Audio Test Fixture'] }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

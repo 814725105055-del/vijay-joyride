@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));start();}
+    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi,playbackDemo;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));playbackDemo=args!=null&&"true".equals(args.getString("playbackDemo"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -643,7 +643,118 @@ public final class LaunchRegression extends Instrumentation {
         }catch(Throwable t){result.putString("stream","DICTATION UI FAILED: "+t+"\n");finish(0,result);}
         finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
     }
+    private void clickVisibleReview(String label)throws Exception{
+        for(int i=0;i<24;i++){
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            if(root!=null){
+                for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(label)){
+                    if(label.equals(String.valueOf(n.getText()))&&n.isVisibleToUser()&&n.isEnabled()&&n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return;
+                }
+                android.graphics.Rect b=new android.graphics.Rect();root.getBoundsInScreen(b);
+                if(!b.isEmpty()){
+                    int x=b.left+b.width()/4;
+                    int y1=b.top+b.height()*3/4,y2=b.top+b.height()/4;
+                    if(i>=12){int t=y1;y1=y2;y2=t;}
+                    shell("input swipe "+x+" "+y1+" "+x+" "+y2+" 250");
+                }
+            }
+            Thread.sleep(200);
+        }
+        throw new AssertionError("Visible review control missing: "+label);
+    }
+    private View overlayView()throws Exception{
+        Field f=JoyControls.class.getDeclaredField("overlay");f.setAccessible(true);return (View)f.get(JoyControls.instance);
+    }
+    private int[] cursorCenter()throws Exception{
+        int[] xy=overlayPosition();View v=overlayView();return new int[]{xy[0]+v.getWidth()/2,xy[1]+v.getHeight()/2};
+    }
+    private void tapCursor()throws Exception{
+        int[] center=main(this::cursorCenter);shell("input tap "+center[0]+" "+center[1]);
+    }
+    private android.graphics.Rect fixtureBounds(String label){
+        AccessibilityNodeInfo root=JoyControls.instance.getRootInActiveWindow();
+        if(root==null)return null;
+        for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText(label)){
+            if(label.equals(String.valueOf(n.getText()))&&n.isVisibleToUser()&&n.isEnabled()&&n.isClickable()){
+                android.graphics.Rect b=new android.graphics.Rect();n.getBoundsInScreen(b);return b;
+            }
+        }
+        return null;
+    }
+    private String engineStatus(){
+        AccessibilityNodeInfo root=JoyControls.instance.getRootInActiveWindow();
+        if(root!=null)for(AccessibilityNodeInfo n:root.findAccessibilityNodeInfosByText("Engine ")){
+            String t=String.valueOf(n.getText());if(t.startsWith("Engine "))return t;
+        }
+        return "";
+    }
+    private long frameHead(){
+        String s=engineStatus();int i=s.lastIndexOf(" | frames ");
+        return i<0?-1:Long.parseLong(s.substring(i+10));
+    }
+    private void runPlaybackDemo(){
+        Bundle result=new Bundle();
+        final String pkg="org.buddy.fixture.playback";
+        try{
+            ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitFor("Buddy command activity focused",activity::hasWindowFocus);
+            rebindAccessibility();
+            main(()->{MainActivity.manualEngines=fake;return null;});
+            Field offlineField=MainActivity.class.getDeclaredField("offlineOnly");offlineField.setAccessible(true);
+            main(()->{((android.widget.Switch)offlineField.get(activity)).setChecked(false);return null;});
+            Field keyField=MainActivity.class.getDeclaredField("key");keyField.setAccessible(true);
+            check("no external AI key configured",main(()->((EditText)keyField.get(activity)).getText().length()==0));
+            shell("am start -W -n "+pkg+"/org.buddy.fixture.PlaybackActivity");
+            waitFor("local test audio fixture foreground",()->pkg.equals(foreground())&&visible()&&engineStatus().startsWith("Engine EMPTY | accepted 0"));
+            String[] labels={"Prepare clip","Play clip","Pause clip","Resume clip","Stop clip"};
+            String[] states={"READY","PLAYING","PAUSED","RESUMED","STOPPED"};
+            int[] androidStates={1,3,2,3,1};
+            for(int step=0;step<labels.length;step++){
+                final int ordinal=step+1;final String label=labels[step],state=states[step];
+                final String prefix="Engine "+state+" | accepted "+ordinal+" | state "+androidStates[step]+" | frames ";
+                android.graphics.Rect target=main(()->fixtureBounds(label));
+                if(target==null||target.isEmpty())throw new AssertionError("Fixture control not visible: "+label);
+                tapCursor(); // real overlay capture, not direct command injection into the action router
+                clickText("Listen"); // actual explicit online speech consent UI; recognizer is synthetic
+                waitFor("manual speech engine ready",()->fake.active&&activity.hasWindowFocus());
+                inject("click: "+label);
+                waitFor("actual one-action review",()->BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.REVIEW);
+                check(label+" proposal did not execute",main(()->!pkg.equals(foreground())&&Session.pending==null));
+                clickVisibleReview("Approve one action and return to app");
+                clickText("Arm action");
+                waitFor("returned to exact fixture with one pending action",()->pkg.equals(foreground())&&Session.pending!=null&&Session.pending.target.equals(label));
+                check(label+" fixture count unchanged before final cursor tap",main(()->engineStatus().contains(" | accepted "+(ordinal-1)+" | ")));
+                final int[] origin=main(this::cursorCenter);
+                long tapAt=SystemClock.elapsedRealtime();
+                tapCursor(); // exact actual approved action click
+                int min=main(()->Math.round(6*getTargetContext().getResources().getDisplayMetrics().density));
+                waitFor(label+" cursor actually moved",()->{int[] now=cursorCenter();return visible()&&Math.abs(now[0]-origin[0])+Math.abs(now[1]-origin[1])>=min;});
+                int[] moved=main(this::cursorCenter);
+                check(label+" visible overlay travel measured",Math.abs(moved[0]-origin[0])+Math.abs(moved[1]-origin[1])>=min);
+                waitFor(label+" Android click accepted and independent engine state",()->pkg.equals(foreground())&&BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.UI_ACTION_ACCEPTED&&engineStatus().startsWith(prefix));
+                final int[] center=main(this::cursorCenter);
+                int tolerance=main(()->Math.round(25*getTargetContext().getResources().getDisplayMetrics().density));
+                check(label+" actual target proximity and visible acceptance status",main(()->Math.abs(center[0]-target.centerX())<=tolerance&&Math.abs(center[1]-target.centerY())<=tolerance&&faceDescription().equals("Control accepted by Android; check result.")&&visible()));
+                Bundle metrics=new Bundle();metrics.putString("stream","PLAYBACK STEP "+ordinal+" "+label+" origin="+Arrays.toString(origin)+" moved="+Arrays.toString(moved)+" final="+Arrays.toString(center)+" target="+target.toShortString()+" engine="+main(this::engineStatus)+" tapToObservedMs="+(SystemClock.elapsedRealtime()-tapAt)+" buddyPssKiB="+android.os.Debug.getPss()+"\n");sendStatus(0,metrics);
+                if(step==1||step==3){
+                    long before=main(this::frameHead);Thread.sleep(400);long after=main(this::frameHead);
+                    check(label+" actual playback head advanced",before>=0&&after>before);
+                }else if(step==2||step==4){
+                    Thread.sleep(350);long before=main(this::frameHead);Thread.sleep(400);long after=main(this::frameHead);
+                    check(label+" actual playback head does not advance",before>=0&&after==before);
+                }else check(label+" independent Android engine state",main(()->engineStatus().startsWith(prefix)));
+                check(label+" exactly one accepted operation; no pending replay",main(()->engineStatus().startsWith(prefix)&&Session.pending==null));
+                Thread.sleep(450);
+            }
+            Thread.sleep(1000);
+            check("five independent accepted operations, audio stopped, no listener or replay",main(()->engineStatus().startsWith("Engine STOPPED | accepted 5 | state 1")&&Session.pending==null&&!fake.active&&BuddyListenService.instance==null));
+            result.putString("stream","PLAYBACK DEMO PASSED: "+passed+" (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)\n");finish(-1,result);
+        }catch(Throwable t){result.putString("stream","PLAYBACK DEMO FAILED: "+t+"\n");finish(0,result);}
+        finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
+    }
     @Override public void onStart(){
+        if(playbackDemo){runPlaybackDemo();return;}
         if(dictationUi){runDictationUi();return;}
         if(youtubeDemo){runYouTubeDemo();return;}
         if(nativeMedia){NativeMediaRegression.run(this);return;}

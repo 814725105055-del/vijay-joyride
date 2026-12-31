@@ -605,10 +605,10 @@ public final class JoyControls extends AccessibilityService {
         animateVoiceMotion(mood);
     }
     private void cancelTravel(){
-        if(travel!=null){travel.removeAllListeners();travel.cancel();travel=null;}
+        if(travel!=null){travel.removeAllListeners();travel.removeAllUpdateListeners();travel.cancel();travel=null;}
         executing=false;
     }
-    private void travelTo(android.graphics.Rect bounds,Runnable finished){
+    private void travelTo(Session.Action action,android.graphics.Rect bounds,Runnable finished){
         if(overlay==null||overlayParams==null){executing=false;toast("Buddy icon unavailable. Nothing done.");return;}
         cancelVoiceMotion(false);
         final int sx=overlayParams.x,sy=overlayParams.y;
@@ -616,7 +616,18 @@ public final class JoyControls extends AccessibilityService {
         final int dx=bounds.centerX()-overlayParams.width/2,dy=bounds.centerY()-overlayParams.height/2;
         travel=android.animation.ValueAnimator.ofFloat(0f,1f);
         travel.setDuration(550);travel.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
-        travel.addUpdateListener(a->{float t=(float)a.getAnimatedValue();moveTo(Math.round(sx+(dx-sx)*t),Math.round(sy+(dy-sy)*t));});
+        final long[] lastGuard={0L};
+        travel.addUpdateListener(a->{
+            if(!executing||paused){cancelTravel();return;}
+            float t=(float)a.getAnimatedValue();long now=SystemClock.elapsedRealtime();
+            // Fresh safety on bounded intervals; existing window/content callbacks
+            // cut off immediately; the exact node is independently revalidated at end.
+            if(now-lastGuard[0]>=65L||t>=1f){
+                lastGuard[0]=now;
+                if(receiptDeviceUnsafe()||!action.pkg.equals(rootPackage())||!speechAllowed()){enterProtectedWindow();return;}
+            }
+            moveTo(Math.round(sx+(dx-sx)*t),Math.round(sy+(dy-sy)*t));
+        });
         travel.addListener(new android.animation.AnimatorListenerAdapter(){
             @Override public void onAnimationEnd(android.animation.Animator animation){travel=null;finished.run();}
         });
@@ -771,8 +782,8 @@ public final class JoyControls extends AccessibilityService {
     private void finishAction(boolean ok,String message){
         BuddyTaskStatus.set(ok?BuddyTaskStatus.Phase.UI_ACTION_ACCEPTED:BuddyTaskStatus.Phase.FAILED,ok?1:0,1);
         executing=false;
-        speakStatus(BuddyLanguage.completed(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0),ok));
-        react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2200);
+        speakStatus(message);
+        react(ok?BuddyFaceView.Mood.READY:BuddyFaceView.Mood.SAD,message,2200);
         toast(message);
     }
     private long activeListenTtsToken=-1L;
@@ -865,7 +876,7 @@ public final class JoyControls extends AccessibilityService {
             handler.postDelayed(()->{
                 if(!executing||paused)return;
                 boolean ok=stillAllowed(a,deadline)&&performGlobalAction(a.kind.equals("home")?GLOBAL_ACTION_HOME:GLOBAL_ACTION_BACK);
-                finishAction(ok,ok?"Navigation complete.":"Navigation cancelled.");
+                finishAction(ok,ok?"Navigation accepted by Android; check screen.":"Navigation cancelled.");
             },450);
             return;
         }
@@ -874,7 +885,7 @@ public final class JoyControls extends AccessibilityService {
         android.graphics.Rect expected=new android.graphics.Rect();node.getBoundsInScreen(expected);
         if(expected.isEmpty()){finishAction(false,"Target not visible.");return;}
         final int window=node.getWindowId();
-        travelTo(expected,()->{
+        travelTo(a,expected,()->{
             if(!executing||paused)return;
             if(!stillAllowed(a,deadline)){finishAction(false,"Screen changed. Nothing done.");return;}
             AccessibilityNodeInfo current=findTarget(a);
@@ -890,7 +901,7 @@ public final class JoyControls extends AccessibilityService {
                 case "scroll_up":case "scroll_down":
                     ok=current.performAction(a.kind.equals("scroll_down")?AccessibilityNodeInfo.ACTION_SCROLL_FORWARD:AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);break;
             }
-            finishAction(ok,ok?"Approved action performed.":"Action could not be performed.");
+            finishAction(ok,ok?"Control accepted by Android; check result.":"Action could not be performed.");
         });
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
