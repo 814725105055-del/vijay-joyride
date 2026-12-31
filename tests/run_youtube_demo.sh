@@ -12,6 +12,22 @@ if ! grep -Fxq "package:$pkg" <<< "$system_packages"; then
   exit 0
 fi
 adb shell pm path "$pkg" | grep -F 'package:' | tee youtube-demo-package.txt
+# Prior dedicated diagnostic found the official app's first-run notification dialog:
+# simulate a disposable emulator user denying only that optional permission before
+# recording. No grant, no change to Buddy's permissions or protection code.
+user="$(adb shell am get-current-user | tr -d '\r')"
+test "$user" = 0
+permission=android.permission.POST_NOTIFICATIONS
+before="$(adb shell dumpsys package "$pkg" | tr -d '\r' | grep -F "$permission: granted=")"
+test -n "$before"
+printf 'YouTube notification state before fixture setup: %s\n' "$before" | tee youtube-demo-permission.txt
+adb shell pm revoke --user "$user" "$pkg" "$permission"
+adb shell pm set-permission-flags --user "$user" "$pkg" "$permission" user-set user-fixed
+after="$(adb shell dumpsys package "$pkg" | tr -d '\r' | grep -F "$permission: granted=")"
+[[ "$after" == *"$permission: granted=false"* && "$after" == *USER_SET* && "$after" == *USER_FIXED* ]]
+printf 'YouTube notification state after repeated-denial fixture setup: %s\n' "$after" | tee -a youtube-demo-permission.txt
+adb shell am force-stop --user "$user" "$pkg"
+if [ -n "$(adb shell pidof "$pkg" | tr -d '\r' || true)" ]; then echo 'Official YouTube still running after preflight force-stop'; exit 1; fi
 remote=/sdcard/Buddy-B26-YouTube-demo-ci.mp4
 adb shell rm -f "$remote"
 adb shell screenrecord --time-limit 75 "$remote" > youtube-demo-recorder.txt 2>&1 &

@@ -270,6 +270,7 @@ jobs:
             youtube-demo-recorder.txt
             youtube-demo-probe.json
             youtube-demo-package.txt
+            youtube-demo-permission.txt
             youtube-demo-failure-activity.txt
             youtube-demo-failure-screen.png
             youtube-demo-failure-crash.txt
