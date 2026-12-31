@@ -144,7 +144,8 @@ jobs:
             adb shell settings put global animator_duration_scale 1.0
             test "$(adb shell settings get global animator_duration_scale | tr -d '\r')" = 1.0
             python3 tests/coexistence.py prepare
-            BUDDY_TEST_PACKAGE=com.vijay.joyride.beta python3 tests/emulator_b15.py || touch legacy-smoke-failed
+            BUDDY_TEST_PACKAGE=com.vijay.joyride.beta python3 tests/emulator_b15.py > legacy-smoke.txt 2>&1 || touch legacy-smoke-failed
+            cat legacy-smoke.txt
             adb install -r tests/fixtures/build/outputs/apk/notebook/debug/fixtures-notebook-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/notebookextra/debug/fixtures-notebookextra-debug.apk
             adb install -r tests/fixtures/build/outputs/apk/protectedwindow/debug/fixtures-protectedwindow-debug.apk
@@ -190,7 +191,7 @@ jobs:
       - name: Upload only the exact tested standalone Buddy APK
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B24-ci-APK
+          name: Buddy-B24-ci-APK-attempt-${{ github.run_attempt }}
           path: |
             Buddy.apk
             Buddy-seed.apk
@@ -199,10 +200,11 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B24-ci-evidence
+          name: Buddy-B24-ci-evidence-attempt-${{ github.run_attempt }}
           path: |
             Buddy-B20-emulator.png
             launch-regression.txt
+            legacy-smoke.txt
             build-signature.txt
             candidate-signature.txt
             candidate-sha256.txt
