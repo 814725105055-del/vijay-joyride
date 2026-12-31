@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi,playbackDemo;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));playbackDemo=args!=null&&"true".equals(args.getString("playbackDemo"));start();}
+    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi,playbackDemo,localAudioUi;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));playbackDemo=args!=null&&"true".equals(args.getString("playbackDemo"));localAudioUi=args!=null&&"true".equals(args.getString("localAudioUi"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -770,7 +770,126 @@ public final class LaunchRegression extends Instrumentation {
         }
         finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
     }
+    private boolean documentsUi(){
+        AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+        String pkg=root==null?"":String.valueOf(root.getPackageName());
+        return pkg.equals("com.android.documentsui")||pkg.equals("com.google.android.documentsui");
+    }
+    private AccessibilityNodeInfo audioPickerNode(AccessibilityNodeInfo root,String label){
+        if(root==null)return null;
+        if(root.isVisibleToUser()&&(label.equals(String.valueOf(root.getText()))||label.equals(String.valueOf(root.getContentDescription()))))return root;
+        for(int j=0;j<root.getChildCount();j++){AccessibilityNodeInfo hit=audioPickerNode(root.getChild(j),label);if(hit!=null)return hit;}
+        return null;
+    }
+    private boolean pickerClick(String label){
+        for(AccessibilityNodeInfo n=audioPickerNode(ui.getRootInActiveWindow(),label);n!=null;n=n.getParent()){
+            if(n.isEnabled()&&n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+        }
+        return false;
+    }
+    private void chooseAudio(String filename)throws Exception{
+        clickVisibleReview("Select local audio (SAF)");
+        waitFor("actual audio DocumentsUI",this::documentsUi);
+        if(audioPickerNode(ui.getRootInActiveWindow(),filename)==null){
+            if(!pickerClick("Downloads")){
+                boolean opened=false;
+                for(String desc:new String[]{"Show roots","Open navigation drawer","Show navigation drawer","Open drawer"})if(pickerClick(desc)){opened=true;break;}
+                if(!opened)throw new AssertionError("Downloads navigation unavailable");
+                waitFor("Downloads root displayed",()->audioPickerNode(ui.getRootInActiveWindow(),"Downloads")!=null);
+                if(!pickerClick("Downloads"))throw new AssertionError("Could not open Downloads");
+            }
+        }
+        waitFor("real local audio document visible",()->audioPickerNode(ui.getRootInActiveWindow(),filename)!=null);
+        if(!pickerClick(filename))throw new AssertionError("Could not select local audio");
+    }
+    private LocalAudioController localController(Activity a)throws Exception{
+        Field f=MainActivity.class.getDeclaredField("localAudio");f.setAccessible(true);return (LocalAudioController)f.get(a);
+    }
+    private android.media.MediaPlayer localEngine(Activity a)throws Exception{
+        Field f=LocalAudioController.class.getDeclaredField("player");f.setAccessible(true);return (android.media.MediaPlayer)f.get(localController(a));
+    }
+    private boolean audioState(Activity a,LocalAudioController.State state)throws Exception{return localController(a).snapshot().state()==state;}
+    private void typeLocalAudio(Activity activity,String command)throws Exception{
+        Field f=MainActivity.class.getDeclaredField("prompt");f.setAccessible(true);EditText input=(EditText)f.get(activity);
+        main(()->{input.requestRectangleOnScreen(new android.graphics.Rect(0,0,input.getWidth(),input.getHeight()),true);return null;});
+        waitFor("actual visible command input",()->{android.graphics.Rect rect=new android.graphics.Rect();return input.isShown()&&input.getGlobalVisibleRect(rect)&&!rect.isEmpty();});
+        boolean typed=main(()->{Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command);return input.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)&&input.getText().toString().equals(command);});
+        if(!typed)throw new AssertionError("Command field did not accept typed text");
+        clickVisibleReview("Send");
+    }
+    private void selectAndConsent(Activity a)throws Exception{
+        chooseAudio("b29_original_tone.wav");
+        waitFor("picker selection and no autoplay",()->a.hasWindowFocus()&&audioState(a,LocalAudioController.State.SELECTED));
+        clickVisibleReview("Allow this selected file for this foreground session (10 min max; no autoplay)");
+        waitFor("native prepared and not playing",()->audioState(a,LocalAudioController.State.READY)&&localEngine(a)!=null&&!localEngine(a).isPlaying());
+    }
+    private void runLocalAudioUi(){
+        Bundle result=new Bundle();
+        try{
+            ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            Activity a=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitFor("actual Buddy activity focused",a::hasWindowFocus);
+            Field keyField=MainActivity.class.getDeclaredField("key");keyField.setAccessible(true);
+            check("no external AI key for local audio",main(()->((EditText)keyField.get(a)).getText().length()==0));
+            // Separate test-only engine adapter; use the existing manual on-device path. Never actual ASR.
+            main(()->{MainActivity.manualEngines=new BuddyListenService.EngineFactory(){
+                public boolean offlineAvailable(Context c){return true;}
+                public boolean systemAvailable(Context c){return false;}
+                public BuddyListenService.Engine create(Context c,boolean offline){if(!offline)throw new AssertionError("Expected explicit offline manual mode");return fake.create(c,false);}
+            };Field f=MainActivity.class.getDeclaredField("offlineOnly");f.setAccessible(true);((android.widget.Switch)f.get(a)).setChecked(true);return null;});
+            clickVisibleReview("Select local audio (SAF)");waitFor("DocumentsUI audio picker",this::documentsUi);shell("input keyevent KEYCODE_BACK");
+            waitFor("cancelled picker returns",a::hasWindowFocus);
+            check("actual picker cancel retained no engine or consent",main(()->localEngine(a)==null&&!localController(a).snapshot().consent()));
+            chooseAudio("b29_original_tone.wav");
+            waitFor("selected file in UI",()->a.hasWindowFocus()&&audioState(a,LocalAudioController.State.SELECTED));
+            check("actual local picker selection did not prepare or autoplay",main(()->localEngine(a)==null&&!localController(a).snapshot().consent()));
+            check("exact provider-returned selected display name",main(()->"b29_original_tone.wav".equals(localController(a).snapshot().name())));
+            clickVisibleReview("Play local audio");
+            check("play denied before consent",main(()->localEngine(a)==null&&audioState(a,LocalAudioController.State.SELECTED)));
+            clickVisibleReview("Allow this selected file for this foreground session (10 min max; no autoplay)");
+            waitFor("real native prepared",()->audioState(a,LocalAudioController.State.READY)&&localEngine(a)!=null&&!localEngine(a).isPlaying());
+            check("consent prepares only and engine not playing",true);
+            typeLocalAudio(a,"பாட்டு போடு");
+            waitFor("Tamil typed play observed",()->audioState(a,LocalAudioController.State.PLAYING)&&localEngine(a).isPlaying());
+            long before=main(()->(long)localEngine(a).getCurrentPosition());Thread.sleep(450);
+            check("Tamil typed play advanced native position",main(()->localEngine(a).isPlaying()&&localEngine(a).getCurrentPosition()>before));
+            clickVisibleReview("Pause local audio");waitFor("pause button observed",()->audioState(a,LocalAudioController.State.PAUSED)&&!localEngine(a).isPlaying());
+            long paused=main(()->(long)localEngine(a).getCurrentPosition());Thread.sleep(450);
+            check("pause actual position stable",main(()->!localEngine(a).isPlaying()&&localEngine(a).getCurrentPosition()==paused));
+            clickVisibleReview("🎙 Speak to Buddy");waitFor("manual injected recognizer active",()->fake.active&&a.hasWindowFocus());
+            inject("தொடரு");
+            waitFor("injected final resume observed",()->audioState(a,LocalAudioController.State.PLAYING)&&localEngine(a).isPlaying());
+            long resumed=main(()->(long)localEngine(a).getCurrentPosition());Thread.sleep(450);
+            check("injected Tamil final resume advanced actual engine",main(()->localEngine(a).isPlaying()&&localEngine(a).getCurrentPosition()>resumed));
+            typeLocalAudio(a,"niruthu");
+            waitFor("actual stop released player",()->audioState(a,LocalAudioController.State.RELEASED)&&localEngine(a)==null);
+            check("stop real nonplaying unchanged readbacks before release",main(()->{LocalAudioController.Snapshot s=localController(a).snapshot();return !s.consent()&&!s.enginePresent()&&s.first()!=null&&s.last()!=null&&!s.first().playing()&&!s.last().playing()&&s.first().positionMs()==s.last().positionMs();}));
+            clickVisibleReview("Play local audio");check("stop clears selection; no replay",main(()->localEngine(a)==null&&!localController(a).snapshot().consent()));
+            selectAndConsent(a);clickVisibleReview("Allow this selected file for this foreground session (10 min max; no autoplay)");
+            check("revoking prepared consent releases engine",main(()->localEngine(a)==null&&audioState(a,LocalAudioController.State.RELEASED)));
+            selectAndConsent(a);clickVisibleReview("Play local audio");waitFor("playing before mode change",()->audioState(a,LocalAudioController.State.PLAYING));
+            clickVisibleReview("Dictate source (plain text only • no tool dispatch)");
+            check("real mode switch releases player and clears selection",main(()->localEngine(a)==null&&!localController(a).snapshot().consent()));
+            clickVisibleReview("Command (local actions / wake)");
+            selectAndConsent(a);clickVisibleReview("Play local audio");waitFor("playing before home",()->audioState(a,LocalAudioController.State.PLAYING));
+            shell("input keyevent KEYCODE_HOME");waitFor("home releases native engine",()->localEngine(a)==null&&!a.hasWindowFocus());
+            check("actual home transition releases and clears consent",main(()->audioState(a,LocalAudioController.State.RELEASED)&&!localController(a).snapshot().consent()));
+            shell("am start -W -n "+NEW+"/com.vijay.joyride.MainActivity");waitFor("Buddy foreground returned",a::hasWindowFocus);
+            check("home return does not restart or replay audio",main(()->localEngine(a)==null));
+            chooseAudio("b29_bad.wav");waitFor("corrupt file selected",()->a.hasWindowFocus()&&audioState(a,LocalAudioController.State.SELECTED));
+            clickVisibleReview("Allow this selected file for this foreground session (10 min max; no autoplay)");
+            waitFor("corrupt native file refused",()->audioState(a,LocalAudioController.State.ERROR)&&localEngine(a)==null);
+            check("corrupt selected file releases without fake success",main(()->!localController(a).snapshot().consent()));
+            selectAndConsent(a);clickVisibleReview("Play local audio");waitFor("playing before screen off",()->audioState(a,LocalAudioController.State.PLAYING));
+            shell("input keyevent 26");waitFor("screen off releases player",()->localEngine(a)==null);
+            check("real screen-off cancellation releases engine",main(()->audioState(a,LocalAudioController.State.RELEASED)&&!localController(a).snapshot().consent()));
+            shell("input keyevent 224");shell("input keyevent 82");
+            result.putString("stream","LOCAL AUDIO UI PASSED: "+passed+" (real SAF Downloads, actual MediaPlayer, typed and injected final, not ASR)\n");finish(-1,result);
+        }catch(Throwable t){result.putString("stream","LOCAL AUDIO UI FAILED: "+t+"\n");finish(0,result);}
+        finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
+    }
     @Override public void onStart(){
+        if(localAudioUi){runLocalAudioUi();return;}
         if(playbackDemo){runPlaybackDemo();return;}
         if(dictationUi){runDictationUi();return;}
         if(youtubeDemo){runYouTubeDemo();return;}

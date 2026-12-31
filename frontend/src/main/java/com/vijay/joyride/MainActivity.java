@@ -34,7 +34,20 @@ public final class MainActivity extends Activity {
     private long manualSpeechLease=-1L,externalSpeechSequence=-1L;
     private int externalVoiceRequest=-1;
     private LanguageOutputFlow.Mode externalSpeechMode;
-    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44, CODE_EXPORT=48, VIDEO_EXPORT_PICK=49, VIDEO_EXPORT_SAVE=50, FILE_SHARE_PICK=51, RAW_DICTATION_PERMISSION=52;
+    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44, CODE_EXPORT=48, VIDEO_EXPORT_PICK=49, VIDEO_EXPORT_SAVE=50, FILE_SHARE_PICK=51, RAW_DICTATION_PERMISSION=52, LOCAL_AUDIO_PICK=53;
+    private LocalAudioController localAudio;
+    private TextView localAudioState,localAudioName,localAudioSamples,localAudioStatus;
+    private CheckBox localAudioConsent;
+    private boolean updatingAudioConsent,audioPickerPending,audioReceiverRegistered;
+    private long audioPickerDeadline;
+    private android.net.Uri pendingAudioUri;
+    private final BroadcastReceiver audioScreenReceiver=new BroadcastReceiver(){
+        @Override public void onReceive(Context c,Intent i){
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){
+                audioPickerPending=false;pendingAudioUri=null;cancelLocalAudio("Screen off; audio released.");
+            }
+        }
+    };
     private android.content.SharedPreferences lessons;
     private Session.Action proposal;
     private long proposalCapture;
@@ -131,7 +144,7 @@ public final class MainActivity extends Activity {
         hero.addView(heading);main.addView(hero);
         label(main,"Ready to help • உன் உதவியாளர்",15,MUTED);
         button(main,"Start Buddy",this::startHandsFree);
-        button(main,"Stop background listening",()->{stopService(new Intent(this,BuddyListenService.class));toast("Background listening stopped.");});
+        button(main,"Stop background listening",()->{stopService(new Intent(this,BuddyListenService.class));cancelLocalAudio("Stop requested; audio released.");toast("Background listening stopped.");});
         RadioGroup modeGroup=new RadioGroup(this);modeGroup.setOrientation(RadioGroup.VERTICAL);
         RadioButton modeCmd=new RadioButton(this);modeCmd.setId(View.generateViewId());modeCmd.setText("Command (local actions / wake)");
         RadioButton modeDictate=new RadioButton(this);modeDictate.setId(View.generateViewId());modeDictate.setText("Dictate source (plain text only • no tool dispatch)");
@@ -146,6 +159,7 @@ public final class MainActivity extends Activity {
             else if(id==modeCode.getId())inputMode=LanguageOutputFlow.Mode.CODE_WORK;
             else inputMode=LanguageOutputFlow.Mode.COMMAND;
             ++translationRequestToken;
+            audioPickerPending=false;pendingAudioUri=null;cancelLocalAudio("Input mode changed; audio released.");
             if(busy)cancelAiRequest();
             if(externalVoice){int request=externalVoiceRequest;externalVoiceRequest=-1;abandonManualSpeech();externalVoice=false;finishActivity(request);}
             stopOffline();
@@ -236,6 +250,7 @@ public final class MainActivity extends Activity {
         speakerButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
         settingsButton=button(quick,"Settings",()->{
             boolean show=settingsPanel.getVisibility()!=View.VISIBLE;
+            if(show)cancelLocalAudio("Settings opened; audio released.");
             settingsPanel.setVisibility(show?View.VISIBLE:View.GONE);settingsButton.setText(show?"Close settings":"Settings");
         });
         settingsButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
@@ -300,6 +315,26 @@ public final class MainActivity extends Activity {
         button(settingsPanel,"Allow contact lookup for voice messages",()->requestPermissions(new String[]{android.Manifest.permission.READ_CONTACTS},45));
         button(settingsPanel,"Allow active message reading",()->startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         settingsPanel.setVisibility(View.GONE);
+        LinearLayout audioPanel=new LinearLayout(this);audioPanel.setOrientation(LinearLayout.VERTICAL);main.addView(audioPanel);
+        label(audioPanel,"LOCAL AUDIO • local document only • read-only • foreground only",13,INK);
+        button(audioPanel,"Select local audio (SAF)",this::pickLocalAudio);
+        localAudioName=label(audioPanel,"Local audio: (none)",13,MUTED);
+        localAudioState=label(audioPanel,"Audio state: EMPTY",14,INK);
+        localAudioSamples=label(audioPanel,"Engine samples unavailable",13,MUTED);
+        localAudioStatus=label(audioPanel,"No local file selected.",13,INK);
+        localAudioConsent=new CheckBox(this);localAudioConsent.setText("Allow this selected file for this foreground session (10 min max; no autoplay)");
+        audioPanel.addView(localAudioConsent);
+        localAudioConsent.setOnCheckedChangeListener((v,checked)->{if(!updatingAudioConsent&&localAudio!=null)localAudio.consent(checked);});
+        button(audioPanel,"Play local audio",()->localAudioButton(LocalAudioCommand.Kind.PLAY));
+        button(audioPanel,"Pause local audio",()->localAudioButton(LocalAudioCommand.Kind.PAUSE));
+        button(audioPanel,"Resume local audio",()->localAudioButton(LocalAudioCommand.Kind.RESUME));
+        button(audioPanel,"Stop local audio",()->localAudioButton(LocalAudioCommand.Kind.STOP));
+        button(audioPanel,"Release selected audio",()->cancelLocalAudio("Selection released by user."));
+        localAudioConsent.setEnabled(false);
+        localAudio=new LocalAudioController(this,this::localAudioSafe,this::renderLocalAudio);
+        IntentFilter audioScreenFilter=new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if(Build.VERSION.SDK_INT>=33)registerReceiver(audioScreenReceiver,audioScreenFilter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(audioScreenReceiver,audioScreenFilter);
+        audioReceiverRegistered=true;
 
         clearProposal();
         tts=new TextToSpeech(this,s->ttsReady=s==TextToSpeech.SUCCESS);
@@ -314,11 +349,12 @@ public final class MainActivity extends Activity {
             handler.postDelayed(this,1000);
         }
     };
-    @Override protected void onResume(){super.onResume();activityResumed=true; if(status!=null) refreshCapture();}
-    @Override protected void onPause(){activityResumed=false;if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE&&!externalVoice)stopOffline();super.onPause();}
+    @Override protected void onResume(){super.onResume();activityResumed=true; if(status!=null) refreshCapture();acceptPendingAudio();}
+    @Override protected void onPause(){activityResumed=false;pendingAudioUri=null;boolean hadAudio=hasLocalAudioSelection();cancelLocalAudio("Activity left foreground; audio released.");if((hadAudio||inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE)&&!externalVoice)stopOffline();super.onPause();}
     @Override public void onWindowFocusChanged(boolean focused){
         super.onWindowFocusChanged(focused);
-        if(!focused&&voiceActive&&inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE&&!externalVoice)stopOffline();
+        if(!focused){boolean hadAudio=hasLocalAudioSelection();cancelLocalAudio("Window focus lost; audio released.");if(voiceActive&&(hadAudio||inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE)&&!externalVoice)stopOffline();}
+        else acceptPendingAudio();
     }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); refreshCapture(); maybeVoice(intent);}
     private void maybeVoice(Intent intent){
@@ -600,6 +636,17 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int result,Intent data){
         super.onActivityResult(r,result,data);
+        if(r==LOCAL_AUDIO_PICK){
+            boolean valid=audioPickerPending&&SystemClock.elapsedRealtime()<audioPickerDeadline;
+            audioPickerPending=false;pendingAudioUri=null;
+            if(!valid||locked()||inputMode!=LanguageOutputFlow.Mode.COMMAND||result!=RESULT_OK||data==null||data.getData()==null){
+                cancelLocalAudio("Audio selection cancelled.");if(localAudioStatus!=null)localAudioStatus.setText("Audio selection cancelled; no file retained.");return;
+            }
+            if((data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0||!LocalAudioController.isLocalUri(data.getData())){
+                if(localAudioStatus!=null)localAudioStatus.setText("Only local read-only audio documents supported.");return;
+            }
+            pendingAudioUri=data.getData();acceptPendingAudio();return;
+        }
         if(r==CODE_EXPORT){
             CodeExport.Plan plan=pendingExport;pendingExport=null;
             if(locked()){toast("Unlock your phone before exporting. No file written.");return;}
@@ -1567,6 +1614,13 @@ public final class MainActivity extends Activity {
         
         if(PaymentDraft.looksLikePayment(p)){showReply("Buddy does not access payments or banking. No action was taken.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
+        String localBody=WakeCommand.extract(p,true);
+        if("stop listening".equalsIgnoreCase(localBody)||"stop background listening".equalsIgnoreCase(localBody)){
+            stopOffline();stopService(new Intent(this,BuddyListenService.class));cancelLocalAudio("Stop requested; audio released.");output.setText("Stop requested.");return;
+        }
+        LocalAudioCommand.Kind audioCommand=LocalAudioCommand.parse(p);
+        if(audioCommand==LocalAudioCommand.Kind.REJECTED){output.setText("Only exact selected local audio controls are supported. No external app or AI action.");return;}
+        if(audioCommand!=LocalAudioCommand.Kind.NONE){localAudioButton(audioCommand);return;}
         String low=p.toLowerCase(Locale.ROOT);
         if(low.equals("list notes")||low.equals("show notes")){showLocalNotesDialog();return;}
         if(low.startsWith("note:")||low.startsWith("add note:")||low.startsWith("remember:")){
@@ -1866,7 +1920,49 @@ public final class MainActivity extends Activity {
             });
         });
     }
+    private boolean localAudioSafe(){
+        return activityResumed&&hasWindowFocus()&&!locked()&&!isDestroyed()&&!isFinishing()&&inputMode==LanguageOutputFlow.Mode.COMMAND&&(settingsPanel==null||settingsPanel.getVisibility()!=View.VISIBLE)&&(JoyControls.instance==null||JoyControls.instance.localAudioWindowAllowed(getPackageName()));
+    }
+    private void pickLocalAudio(){
+        if(!localAudioSafe()||busy||mediaBusy||audioPickerPending)return;
+        stopOffline();cancelLocalAudio("Previous audio selection released.");pendingAudioUri=null;
+        audioPickerPending=true;audioPickerDeadline=SystemClock.elapsedRealtime()+60000;
+        Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("audio/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try{startActivityForResult(pick,LOCAL_AUDIO_PICK);}
+        catch(RuntimeException ex){audioPickerPending=false;localAudioStatus.setText("No compatible audio picker.");}
+    }
+    private void acceptPendingAudio(){
+        if(pendingAudioUri==null)return;
+        if(!localAudioSafe()){
+            if(activityResumed&&hasWindowFocus()&&!locked()&&SystemClock.elapsedRealtime()<audioPickerDeadline)handler.postDelayed(this::acceptPendingAudio,100);
+            return;
+        }
+        android.net.Uri uri=pendingAudioUri;pendingAudioUri=null;
+        if(SystemClock.elapsedRealtime()>=audioPickerDeadline){localAudioStatus.setText("Audio selection expired.");return;}
+        try{localAudio.select(uri,getContentResolver().getType(uri),resolveDisplayName(uri));}
+        catch(RuntimeException ex){localAudio.cancel("Audio selection unavailable.");localAudioStatus.setText("Audio selection unavailable.");}
+    }
+    private void localAudioButton(LocalAudioCommand.Kind command){
+        if(!localAudioSafe()){cancelLocalAudio("Local audio requires safe foreground Command mode.");return;}
+        if(localAudio!=null)localAudio.command(command);
+    }
+    private boolean hasLocalAudioSelection(){if(localAudio==null)return false;LocalAudioController.State state=localAudio.snapshot().state();return state==LocalAudioController.State.SELECTED||state==LocalAudioController.State.PREPARING||state==LocalAudioController.State.READY||state==LocalAudioController.State.PLAYING||state==LocalAudioController.State.PAUSED;}
+    private void cancelLocalAudio(String message){if(localAudio!=null)localAudio.cancel(message);}
+    private void renderLocalAudio(LocalAudioController.Snapshot snap){
+        if(isDestroyed()||localAudioState==null)return;
+        localAudioName.setText("Local audio: "+(snap.name().isEmpty()?"(none)":snap.name()));
+        localAudioState.setText("Audio state: "+snap.state()+" | engine "+(snap.enginePresent()?"present":"released"));
+        String first=snap.first()==null?"none":snap.first().playing()+"/"+snap.first().positionMs();
+        String last=snap.last()==null?"none":snap.last().playing()+"/"+snap.last().positionMs();
+        localAudioSamples.setText("Actual engine samples playing/positionMs: "+first+" → "+last);
+        localAudioStatus.setText(snap.status());
+        updatingAudioConsent=true;localAudioConsent.setChecked(snap.consent());
+        localAudioConsent.setEnabled(snap.state()==LocalAudioController.State.SELECTED||snap.consent());updatingAudioConsent=false;
+    }
     @Override protected void onDestroy(){
+        audioPickerPending=false;pendingAudioUri=null;
+        if(localAudio!=null)localAudio.close();
+        if(audioReceiverRegistered){unregisterReceiver(audioScreenReceiver);audioReceiverRegistered=false;}
         ++aiRequestToken;
         ++shareRequestToken;
         ++translationRequestToken;

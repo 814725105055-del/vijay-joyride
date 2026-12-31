@@ -1,8 +1,8 @@
-name: Buddy B28 isolated beta candidate
+name: Buddy B29 local media beta candidate
 on:
   workflow_dispatch:
   push:
-    branches: [feature/buddy-b28-visible-actions]
+    branches: [feature/buddy-b29-local-media]
     paths-ignore: ["research/**"]
 permissions:
   contents: read
@@ -72,11 +72,13 @@ jobs:
           java -cp /tmp/buddy-tests com.vijay.joyride.OverlayStateTrackerTest
           java -cp /tmp/buddy-tests com.vijay.joyride.CodeOutputFlowTest /tmp/buddy-tests/code-output-v7
           java -cp /tmp/buddy-tests com.vijay.joyride.ProviderRecoveryTest
-      - name: Build exact v33 source seed and v34 CI candidate with one runner signer
+          javac -encoding UTF-8 -cp /tmp/buddy-tests -d /tmp/buddy-tests backend/src/main/java/com/vijay/joyride/LocalAudioCommand.java tests/LocalAudioCommandTest.java
+          java -cp /tmp/buddy-tests com.vijay.joyride.LocalAudioCommandTest
+      - name: Build exact v34 source seed and v35 CI candidate with one runner signer
         run: |
           set -euo pipefail
-          seed_dir="$RUNNER_TEMP/buddy-previous-v33"
-          pinned=78e0d2995bae2a2c6b4a354756603c17350579f4
+          seed_dir="$RUNNER_TEMP/buddy-previous-v34"
+          pinned=65790981f2ad426fb1006d5e28ec90fa810adb16
           git merge-base --is-ancestor "$pinned" "$GITHUB_SHA"
           git worktree add --detach "$seed_dir" "$pinned"
           test "$(git -C "$seed_dir" rev-parse HEAD)" = "$pinned"
@@ -95,9 +97,9 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk Buddy-B20-debug.apk
           "$tools/apksigner" verify --print-certs Buddy-seed.apk | tee seed-signature.txt
           diff -u <(grep 'Signer #1 certificate SHA-256 digest:' seed-signature.txt) <(grep 'Signer #1 certificate SHA-256 digest:' build-signature.txt)
-          "$tools/aapt" dump badging Buddy-seed.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='33'"
+          "$tools/aapt" dump badging Buddy-seed.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='34'"
           "$tools/aapt" dump badging old-candidate/Buddy.apk | grep "^package: name='com.vijay.joyride.cleaninstall' versionCode='25'"
-          "$tools/aapt" dump badging Buddy-B20-debug.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='34'"
+          "$tools/aapt" dump badging Buddy-B20-debug.apk | grep "^package: name='com.vijay.joyride.beta' versionCode='35'"
           "$tools/aapt" dump badging Buddy-B20-debug.apk | grep -Fx "application-label:'Buddy Beta'"
           "$tools/aapt" dump permissions old-candidate/Buddy.apk | grep '^uses-permission:' | sort > old-permissions.txt
           "$tools/aapt" dump permissions Buddy-B20-debug.apk | grep '^uses-permission:' | sort > candidate-permissions.txt
@@ -132,6 +134,7 @@ jobs:
             bash tests/android_low_resource.sh 30
             bash tests/run_dictation_ui.sh 30
             bash tests/run_playback_demo.sh 30
+            bash tests/run_local_audio_ui.sh 30
       - name: Verify low-resource Android 12 (API 31) clean install and safety
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -145,6 +148,7 @@ jobs:
             bash tests/android_low_resource.sh 31
             bash tests/run_dictation_ui.sh 31
             bash tests/run_playback_demo.sh 31
+            bash tests/run_local_audio_ui.sh 31
       - name: Verify clean Android 14 installation (no old Buddy, no granted permissions)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -161,7 +165,7 @@ jobs:
             adb uninstall com.vijay.joyride.beta
             python3 tests/beta_upgrade.py Buddy-seed.apk Buddy-B20-debug.apk > beta-upgrade.txt
             cat beta-upgrade.txt
-            grep -Fx "BETA UPGRADE PASS: 33 -> 34; same UID; data and preference retained; launched without uninstall" beta-upgrade.txt
+            grep -Fx "BETA UPGRADE PASS: 34 -> 35; same UID; data and preference retained; launched without uninstall" beta-upgrade.txt
       - name: Verify floating Buddy on Android 16 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -191,7 +195,7 @@ jobs:
             grep -F 'Synthetic TTS active before cutoff: true' launch-regression.txt
             ! grep -F 'SYNTHETIC REGRESSION FAILED:' launch-regression.txt
             test ! -f legacy-smoke-failed
-            BUDDY_EXPECTED_VERSION=34 python3 tests/coexistence.py verify > coexistence.txt && cat coexistence.txt
+            BUDDY_EXPECTED_VERSION=35 python3 tests/coexistence.py verify > coexistence.txt && cat coexistence.txt
             grep -F 'COEXISTENCE PASSED:' coexistence.txt
             # Separate native engine test after all unchanged voice/coexistence assertions.
             command -v ffmpeg
@@ -212,6 +216,7 @@ jobs:
             bash tests/run_youtube_demo.sh
             bash tests/run_dictation_ui.sh 36
             bash tests/run_playback_demo.sh 36
+            bash tests/run_local_audio_ui.sh 36
       - name: Verify and name only the tested standalone APK
         # Distinct application ID; this is not an in-place update of old Buddy.
         run: |
@@ -234,6 +239,13 @@ jobs:
             test -s "playback-runtime-api${api}.txt"
             ! grep -F 'FATAL EXCEPTION' "playback-runtime-api${api}.txt"
           done
+          for api in 30 31 36; do
+            grep -Fx 'INSTRUMENTATION_RESULT: stream=LOCAL AUDIO UI PASSED: 17 (real SAF Downloads, actual MediaPlayer, typed and injected final, not ASR)' "local-audio-ui-api${api}.txt"
+            ! grep -F 'LOCAL AUDIO UI FAILED:' "local-audio-ui-api${api}.txt"
+            grep -Fx 'LOCAL AUDIO INDEPENDENT READBACK PASSED: original local audio and corrupt fixture unchanged' "local-audio-readback-api${api}.txt"
+            test -f "local-audio-runtime-api${api}.txt"
+            ! grep -F 'FATAL EXCEPTION' "local-audio-runtime-api${api}.txt"
+          done
           test -s Buddy-B28-Playback-api30.mp4
           sha256sum -c playback-demo-api30.sha256
           test -s Buddy-B28-Playback-demo.mp4
@@ -243,14 +255,14 @@ jobs:
           cp Buddy-B20-debug.apk Buddy.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk | tee candidate-signature.txt
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging Buddy.apk | tee candidate-badging.txt
-          grep "^package: name='com.vijay.joyride.beta' versionCode='34'" candidate-badging.txt
+          grep "^package: name='com.vijay.joyride.beta' versionCode='35'" candidate-badging.txt
           grep -Fx "application-label:'Buddy Beta'" candidate-badging.txt
           echo "Candidate source SHA: $GITHUB_SHA"
           sha256sum Buddy.apk | tee candidate-sha256.txt
       - name: Upload only the exact tested standalone Buddy APK
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B28-ci-APK-attempt-${{ github.run_attempt }}
+          name: Buddy-B29-ci-APK-attempt-${{ github.run_attempt }}
           path: |
             Buddy.apk
             Buddy-seed.apk
@@ -259,7 +271,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Buddy-B28-ci-evidence-attempt-${{ github.run_attempt }}
+          name: Buddy-B29-ci-evidence-attempt-${{ github.run_attempt }}
           path: |
             Buddy-B20-emulator.png
             launch-regression.txt
@@ -295,6 +307,10 @@ jobs:
             playback-demo*.png
             Buddy-B28-Playback-demo.mp4
             Buddy-B28-Playback-api30.mp4
+            local-audio-*-api*.txt
+            local-audio-evidence-api*/b29_original_tone.wav
+            local-audio-evidence-api*/b29_original_readback.wav
+            local-audio-evidence-api*/b29_bad.wav
             dictation-ui-api*.txt
             dictation-runtime-api*.txt
             youtube-demo-status.txt

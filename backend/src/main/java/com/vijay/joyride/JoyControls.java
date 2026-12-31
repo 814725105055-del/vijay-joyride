@@ -91,6 +91,7 @@ public final class JoyControls extends AccessibilityService {
         return !protectedWindow&&(kg==null||!kg.isDeviceLocked())&&!protectedPackage(rootPackage());
     }
     boolean speechAllowed(){return voiceAllowed()&&!passwordVisible();}
+    boolean localAudioWindowAllowed(String expected){return expected!=null&&expected.equals(rootPackage())&&speechAllowed();}
     boolean voiceScreenAllowed(){return voiceAllowed()&&!blocked(rootPackage())&&!passwordVisible();}
     boolean voiceBusy(){return paused||executing||checkingLaunch||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
     void voiceStatus(boolean ok,String message){
