@@ -257,6 +257,7 @@ jobs:
             native-media-evidence/*.mp4
             compat-api*.txt
             compat-runtime-api*.txt
+            compat-preflight-api*.txt
             compat-launch-api*.txt
             apk-size.txt
           if-no-files-found: ignore
