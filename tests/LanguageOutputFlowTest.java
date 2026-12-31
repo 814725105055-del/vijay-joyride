@@ -12,6 +12,16 @@ public final class LanguageOutputFlowTest {
     }
 
     public static void main(String[] args) {
+        for(String raw:new String[]{"  தமிழ் உரை  ","meetingக்கு 10 மணிக்கு வருவேன்","I am coming from Veppur.  ","நாளை 10:30க்கு வர வேண்டாம்!","தமிழ் / English 🌱?"}){
+            LanguageOutputFlow.SourceValidation r=LanguageOutputFlow.validateRawTranscript(raw,0.9f,false);
+            check(r.ok&&raw.equals(r.cleanedSource),"raw final remains exact");
+        }
+        check(!LanguageOutputFlow.validateRawTranscript("OTP 123456",1f,false).ok,"credential rejected");
+        check(!LanguageOutputFlow.validateRawTranscript("hello",Float.NaN,false).ok,"invalid confidence rejected");
+        check(!LanguageOutputFlow.validateRawTranscript("hello",0.1f,false).ok,"low confidence rejected");
+        check(!LanguageOutputFlow.validateRawTranscript("hello",1f,true).ok,"cancel rejected");
+        check(!LanguageOutputFlow.validateRawTranscript(" ".repeat(4001),1f,false).ok,"raw limit enforced");
+
         // 1. Mutually exclusive modes & strict tool-dispatch barrier
         check(LanguageOutputFlow.allowsToolDispatch(LanguageOutputFlow.Mode.COMMAND), "COMMAND allows dispatch");
         check(!LanguageOutputFlow.allowsToolDispatch(LanguageOutputFlow.Mode.DICTATE_SOURCE), "DICTATE_SOURCE blocks dispatch");

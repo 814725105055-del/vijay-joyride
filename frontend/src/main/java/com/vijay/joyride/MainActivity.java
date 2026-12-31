@@ -25,7 +25,8 @@ public final class MainActivity extends Activity {
     private Switch autoSpeak, offlineOnly;
     private LinearLayout settingsPanel,snapshotPanel;
     private Button settingsButton, speakerButton;
-    private android.speech.SpeechRecognizer offlineRecognizer;
+    static BuddyListenService.EngineFactory manualEngines=BuddyListenService.ANDROID_ENGINES;
+    private BuddyListenService.Engine offlineRecognizer;
     private SpeechModelRecovery speechModelRecovery;
     private boolean voiceActive, externalVoice, activityResumed;
     private long voiceSequence;
@@ -33,7 +34,7 @@ public final class MainActivity extends Activity {
     private long manualSpeechLease=-1L,externalSpeechSequence=-1L;
     private int externalVoiceRequest=-1;
     private LanguageOutputFlow.Mode externalSpeechMode;
-    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44, CODE_EXPORT=48, VIDEO_EXPORT_PICK=49, VIDEO_EXPORT_SAVE=50, FILE_SHARE_PICK=51;
+    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44, CODE_EXPORT=48, VIDEO_EXPORT_PICK=49, VIDEO_EXPORT_SAVE=50, FILE_SHARE_PICK=51, RAW_DICTATION_PERMISSION=52;
     private android.content.SharedPreferences lessons;
     private Session.Action proposal;
     private long proposalCapture;
@@ -66,9 +67,9 @@ public final class MainActivity extends Activity {
     private Button videoExportButton, cancelVideoButton, cancelAiButton;
     private LanguageOutputFlow.Mode inputMode=LanguageOutputFlow.Mode.COMMAND;
     private LinearLayout languagePanel;
-    private TextView languageModeHint, englishStatusLabel;
+    private TextView languageModeHint, englishStatusLabel, englishOutputLabel;
     private EditText sourceTranscriptBox, englishOutputBox;
-    private Button translateEnglishButton, englishFixtureButton, copyEnglishButton, exportEnglishButton;
+    private Button translateEnglishButton, englishFixtureButton, copyEnglishButton, exportEnglishButton, cancelDictationButton;
     private LinearLayout codeWorkPanel;
     private Spinner codeLanguageSpinner;
     private EditText codeRequestBox, codeFilenameBox, codeSourceBox;
@@ -169,7 +170,8 @@ public final class MainActivity extends Activity {
         label(languagePanel,"Source transcript (plain data • never runs commands):",13,MUTED);
         sourceTranscriptBox=field(languagePanel,"Speak or type source text (Tamil / Tanglish / Telugu / English)…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         sourceTranscriptBox.setMinLines(2);
-        label(languagePanel,"Proper English output (editable • approve before copy/export • no direct send):",13,MUTED);
+        cancelDictationButton=button(languagePanel,"Cancel dictation",()->{stopOffline();output.setText("Dictation cancelled. Last accepted text unchanged.");});
+        englishOutputLabel=label(languagePanel,"Proper English output (editable • approve before copy/export • no direct send):",13,MUTED);
         englishOutputBox=field(languagePanel,"Reviewed English output appears here…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         englishOutputBox.setMinLines(2);
         englishStatusLabel=label(languagePanel,"",13,MUTED);
@@ -249,7 +251,7 @@ public final class MainActivity extends Activity {
         language=new Spinner(this);language.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,BuddyLanguage.LABELS));settingsPanel.addView(language);
         language.setSelection(BuddyLanguage.safe(getSharedPreferences("buddy_setup",MODE_PRIVATE).getInt("language",0)));
         language.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
-            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putInt("language",pos).apply();refreshModeUi();}
+            public void onItemSelected(AdapterView<?> p,View v,int pos,long id){if(voiceActive&&inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE)stopOffline();getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putInt("language",pos).apply();refreshModeUi();}
             public void onNothingSelected(AdapterView<?> p){}
         });
         offlineOnly=new Switch(this);offlineOnly.setText("Offline-only voice (optional)");offlineOnly.setChecked(getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("offline",false));settingsPanel.addView(offlineOnly);offlineOnly.setOnCheckedChangeListener((b,c)->getSharedPreferences("buddy_setup",MODE_PRIVATE).edit().putBoolean("offline",c).apply());
@@ -313,7 +315,11 @@ public final class MainActivity extends Activity {
         }
     };
     @Override protected void onResume(){super.onResume();activityResumed=true; if(status!=null) refreshCapture();}
-    @Override protected void onPause(){activityResumed=false;super.onPause();}
+    @Override protected void onPause(){activityResumed=false;if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE&&!externalVoice)stopOffline();super.onPause();}
+    @Override public void onWindowFocusChanged(boolean focused){
+        super.onWindowFocusChanged(focused);
+        if(!focused&&voiceActive&&inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE&&!externalVoice)stopOffline();
+    }
     @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent); setIntent(intent); clearProposal(); refreshCapture(); maybeVoice(intent);}
     private void maybeVoice(Intent intent){
         if(intent!=null&&Session.consumeVoice(intent.getStringExtra("voiceToken"))){
@@ -368,8 +374,8 @@ public final class MainActivity extends Activity {
         Intent i=new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,languageTag());
-        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,true);
-        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,3);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS,inputMode!=LanguageOutputFlow.Mode.DICTATE_SOURCE);
+        i.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS,inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?1:3);
         i.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE,offlineOnly.isChecked());
         return i;
     }
@@ -409,29 +415,31 @@ public final class MainActivity extends Activity {
     }
     private void listenAuthorized(){
         if(!canStartManualSpeech())return;
-        if(voiceActive){toast("Already listening. Finish your command.");return;}
+        if(voiceActive){toast("Already listening. Finish your speech.");return;}
+        if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE&&BuddyListenService.instance!=null){BuddyListenService.instance.stopForPlainTextMode();output.setText("Background listener stopped. Tap the mic again when ready.");return;}
         if(busy){toast("AI request is still running. Try again shortly.");return;}
         if(tts!=null)tts.stop();
         if(JoyControls.instance!=null)JoyControls.instance.stopStatusSpeech();
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
-            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},AUDIO_PERMISSION);return;
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO},inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?RAW_DICTATION_PERMISSION:AUDIO_PERMISSION);return;
         }
         boolean offline=offlineOnly.isChecked();
-        if(offline&&(Build.VERSION.SDK_INT<31||!android.speech.SpeechRecognizer.isOnDeviceRecognitionAvailable(this))){
+        if(offline&&!manualEngines.offlineAvailable(this)){
             output.setText("Offline speech unavailable on this device. Turn off Offline-only or type a command.");return;
         }
-        if(!offline&&!android.speech.SpeechRecognizer.isRecognitionAvailable(this)){listenSystem();return;}
+        if(!offline&&!manualEngines.systemAvailable(this)){if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE)output.setText("Direct speech provider unavailable. Type source text instead.");else listenSystem();return;}
         stopOffline();beginManualSpeech();voiceActive=true;long stamp=++voiceSequence;
-        output.setText("Listening… Speak one command.");mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",0);
+        final LanguageOutputFlow.Mode startedMode=inputMode;
+        output.setText(startedMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?"Listening… speak raw source text.":"Listening… Speak one command.");mood(BuddyFaceView.Mood.LISTEN,"Buddy listening",0);
         try{
-            offlineRecognizer=offline?android.speech.SpeechRecognizer.createOnDeviceSpeechRecognizer(this):android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+            offlineRecognizer=manualEngines.create(this,offline);
             offlineRecognizer.setRecognitionListener(new android.speech.RecognitionListener(){
-                private boolean active(){return voiceActive&&stamp==voiceSequence;}
+                private boolean active(){return voiceActive&&stamp==voiceSequence&&startedMode==inputMode&&(startedMode!=LanguageOutputFlow.Mode.DICTATE_SOURCE||(canStartManualSpeech()&&hasWindowFocus()));}
                 public void onReadyForSpeech(Bundle b){}
                 public void onBeginningOfSpeech(){}
                 public void onRmsChanged(float rms){}
                 public void onBufferReceived(byte[] bytes){}
-                public void onEndOfSpeech(){if(active())output.setText("Understanding your command…");}
+                public void onEndOfSpeech(){if(active())output.setText(startedMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?"Waiting for final transcript…":"Understanding your command…");}
                 public void onError(int error){
                     if(!active())return;stopOffline();
                     String reason=switch(error){
@@ -439,6 +447,7 @@ public final class MainActivity extends Activity {
                         case android.speech.SpeechRecognizer.ERROR_RECOGNIZER_BUSY->"Microphone busy. Wait a moment and try again.";
                         case android.speech.SpeechRecognizer.ERROR_NETWORK,android.speech.SpeechRecognizer.ERROR_NETWORK_TIMEOUT->"Speech network unavailable. Type or try offline voice if installed.";
                         case android.speech.SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS->"Microphone permission missing.";
+                        case android.speech.SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,android.speech.SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE->"Selected language unavailable. Choose another language or type source text.";
                         default->"Speech recognition failed ("+error+"). Try typing or change speech language.";
                     };output.setText(reason);mood(BuddyFaceView.Mood.SAD,"Voice retry",1400);
                 }
@@ -453,7 +462,7 @@ public final class MainActivity extends Activity {
             });
             offlineRecognizer.startListening(recognitionIntent());
             handler.postDelayed(()->{if(voiceActive&&stamp==voiceSequence){stopOffline();output.setText("Listening timed out. Tap microphone to retry.");mood(BuddyFaceView.Mood.IDLE,"Ready",1200);}},15000);
-        }catch(RuntimeException e){stopOffline();if(!offline)listenSystem();else output.setText("Offline voice unavailable. Type instead.");}
+        }catch(RuntimeException e){stopOffline();if(!offline&&startedMode!=LanguageOutputFlow.Mode.DICTATE_SOURCE)listenSystem();else output.setText("Direct speech unavailable. Type instead.");}
     }
     private boolean canStartManualSpeech(){return activityResumed&&!locked()&&!isDestroyed()&&!isFinishing();}
     private void beginManualSpeech(){
@@ -489,7 +498,7 @@ public final class MainActivity extends Activity {
         if(locked()||words==null||words.isEmpty()){output.setText("No words recognized. Try again.");return;}
         float topConf=(confidences!=null&&confidences.length>0)?confidences[0]:-1f;
         if(!LanguageOutputFlow.allowsToolDispatch(inputMode)){
-            LanguageOutputFlow.SourceValidation sv=LanguageOutputFlow.validateSource(words.get(0),topConf,false);
+            LanguageOutputFlow.SourceValidation sv=inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?LanguageOutputFlow.validateRawTranscript(words.get(0),topConf,false):LanguageOutputFlow.validateSource(words.get(0),topConf,false);
             if(!sv.ok){
                 if(englishStatusLabel!=null)englishStatusLabel.setText(sv.error);
                 output.setText(sv.error);
@@ -503,7 +512,7 @@ public final class MainActivity extends Activity {
             }
             if(sourceTranscriptBox!=null)sourceTranscriptBox.setText(sv.cleanedSource);
             if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE){
-                if(englishStatusLabel!=null)englishStatusLabel.setText("Dictated source saved as plain text (no command or tool executed).");
+                if(englishStatusLabel!=null)englishStatusLabel.setText("Raw final transcript ready to edit (no translation, command, or tool executed).");
                 output.setText("Source dictated (plain text only — no action run).");
             }else{
                 if(englishOutputBox!=null)englishOutputBox.setText("");
@@ -516,11 +525,15 @@ public final class MainActivity extends Activity {
     }
     private void stopOffline(){
         voiceSequence++;voiceActive=false;
-        if(offlineRecognizer!=null){offlineRecognizer.destroy();offlineRecognizer=null;}
+        if(offlineRecognizer!=null){BuddyListenService.Engine engine=offlineRecognizer;offlineRecognizer=null;
+            try{engine.cancel();}catch(RuntimeException ignored){}
+            try{engine.destroy();}catch(RuntimeException ignored){}
+        }
         finishManualSpeech();
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] grants){
         super.onRequestPermissionsResult(request,permissions,grants);
+        if(request==RAW_DICTATION_PERMISSION){if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE&&output!=null)output.setText(grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED?"Microphone permission granted. Tap Speak again to dictate.":"Microphone permission denied. Type source text instead.");return;}
         if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)listen();
         if((request==46||request==47)&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startHandsFree();
     }
@@ -1269,8 +1282,14 @@ public final class MainActivity extends Activity {
         if(langMode&&languageModeHint!=null){
             languageModeHint.setText("Mode: "+inputMode.label
                 +" • Source: "+LanguageOutputFlow.sourceLanguageName(languageIndex())
-                +" → Target: English\nPlain data only — commands and tool calls are DISABLED in this mode.");
+                + (inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?" • Speech locale: "+languageTag()+" • Raw final text; mixed-language recognition depends on provider; no translation":" → Target: English")+"\nPlain data only — commands and tool calls are DISABLED in this mode.");
         }
+        boolean englishMode=inputMode==LanguageOutputFlow.Mode.WRITE_PROPER_ENGLISH;
+        if(cancelDictationButton!=null)cancelDictationButton.setVisibility(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?View.VISIBLE:View.GONE);
+        if(englishOutputLabel!=null)englishOutputLabel.setVisibility(englishMode?View.VISIBLE:View.GONE);
+        if(englishOutputBox!=null)englishOutputBox.setVisibility(englishMode?View.VISIBLE:View.GONE);
+        if(copyEnglishButton!=null)copyEnglishButton.setVisibility(englishMode?View.VISIBLE:View.GONE);
+        if(exportEnglishButton!=null)exportEnglishButton.setVisibility(englishMode?View.VISIBLE:View.GONE);
         if(translateEnglishButton!=null){
             translateEnglishButton.setVisibility(inputMode==LanguageOutputFlow.Mode.WRITE_PROPER_ENGLISH?View.VISIBLE:View.GONE);
         }
@@ -1527,7 +1546,7 @@ public final class MainActivity extends Activity {
         if(busy||locked())return;
         String p=prompt.getText().toString().trim();
         if(!LanguageOutputFlow.allowsToolDispatch(inputMode)){
-            LanguageOutputFlow.SourceValidation sv=LanguageOutputFlow.validateSource(p,-1f,false);
+            LanguageOutputFlow.SourceValidation sv=inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE?LanguageOutputFlow.validateRawTranscript(prompt.getText().toString(),-1f,false):LanguageOutputFlow.validateSource(p,-1f,false);
             if(!sv.ok){
                 if(inputMode==LanguageOutputFlow.Mode.CODE_WORK&&codeStatusLabel!=null)codeStatusLabel.setText(sv.error);
                 else if(englishStatusLabel!=null)englishStatusLabel.setText(sv.error);

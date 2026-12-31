@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia,compatibility,safUi,youtubeDemo;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));start();}
+    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -581,7 +581,70 @@ public final class LaunchRegression extends Instrumentation {
         }finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;return null;});}catch(Exception ignored){}}
 
     }
+    private void runDictationUi(){
+        Bundle result=new Bundle();
+        try{
+            ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            waitFor("dictation UI focused",activity::hasWindowFocus);
+            main(()->{MainActivity.manualEngines=fake;return null;});
+            clickText("Dictate source (plain text only • no tool dispatch)");
+            Field sourceField=MainActivity.class.getDeclaredField("sourceTranscriptBox");sourceField.setAccessible(true);
+            EditText source=(EditText)sourceField.get(activity);
+            Field englishField=MainActivity.class.getDeclaredField("englishOutputBox");englishField.setAccessible(true);
+            EditText english=(EditText)englishField.get(activity);
+            Field cancelField=MainActivity.class.getDeclaredField("cancelDictationButton");cancelField.setAccessible(true);
+            android.widget.Button cancel=(android.widget.Button)cancelField.get(activity);
+            check("raw editable nonpersistent UI, no English output",main(()->source.isShown()&&!source.isSaveEnabled()&&source.isEnabled()&&!english.isShown()));
+            Field offlineField=MainActivity.class.getDeclaredField("offlineOnly");offlineField.setAccessible(true);
+            main(()->{((android.widget.Switch)offlineField.get(activity)).setChecked(false);return null;});
+            String[] samples={"  தமிழ் உரை  ","meetingக்கு 10 மணிக்கு வருவேன்","I am coming from Veppur.  ","Buddy, go to YouTube"};
+            for(String sample:samples){
+                clickText("🎙 Speak to Buddy");clickText("Listen");
+                waitFor("manual synthetic recognizer and focused dictation UI",()->fake.active&&activity.hasWindowFocus());
+                main(()->{Bundle b=new Bundle();b.putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION,new ArrayList<>(Collections.singletonList("partial should not appear")));fake.listener.onPartialResults(b);return null;});
+                check("partial does not replace source",main(()->!source.getText().toString().contains("partial should not appear")));
+                inject(sample);
+                waitFor("raw final exact",()->sample.equals(source.getText().toString())&&!fake.active);
+                check("exact final displayed, no implicit translation",main(()->sample.equals(source.getText().toString())&&!english.isShown()&&activity.hasWindowFocus()&&BuddyListenService.instance==null));
+            }
+            main(()->{source.append(" edited");return null;});
+            String accepted=main(()->source.getText().toString());
+            check("source editable",accepted.endsWith(" edited"));
+            clickText("🎙 Speak to Buddy");clickText("Listen");waitFor("manual ready to cancel",()->fake.active&&activity.hasWindowFocus());
+            RecognitionListener stale=main(()->fake.listener);
+            main(()->{cancel.performClick();FakeEngines.deliver(stale,"late result");return null;});
+            check("cancel invalidates late callback without overwriting source",main(()->accepted.equals(source.getText().toString())&&!fake.active));
+            clickText("🎙 Speak to Buddy");clickText("Listen");waitFor("manual ready for blocked fixture",()->fake.active&&activity.hasWindowFocus());
+            inject("OTP 123456");
+            check("credential fixture rejected, last accepted unchanged",main(()->accepted.equals(source.getText().toString())&&!fake.active));
+            clickText("🎙 Speak to Buddy");clickText("Listen");waitFor("manual ready before background",()->fake.active&&activity.hasWindowFocus());
+            RecognitionListener background=main(()->fake.listener);
+            shell("input keyevent KEYCODE_HOME");
+            waitFor("manual released on activity pause",()->!fake.active);
+            main(()->{FakeEngines.deliver(background,"late background result");return null;});
+            check("background callback stale, no private output",main(()->accepted.equals(source.getText().toString())&&!fake.active));
+            shell("am start -W -n "+getTargetContext().getPackageName()+"/com.vijay.joyride.MainActivity");
+            waitFor("returned original dictation activity",activity::hasWindowFocus);
+            clickText("🎙 Speak to Buddy");clickText("Listen");waitFor("manual ready before recreation",()->fake.active&&activity.hasWindowFocus());
+            RecognitionListener rotation=main(()->fake.listener);
+            Instrumentation.ActivityMonitor monitor=addMonitor(MainActivity.class.getName(),null,false);
+            Activity recreated;
+            try{
+                main(()->{activity.recreate();return null;});
+                recreated=waitForMonitorWithTimeout(monitor,12000);
+            }finally{removeMonitor(monitor);}
+            if(recreated==null||recreated==activity)throw new AssertionError("Recreated activity not observed");
+            waitFor("old activity destroyed, new focused and recognizer released",()->activity.isDestroyed()&&recreated.hasWindowFocus()&&!fake.active);
+            EditText recreatedSource=(EditText)sourceField.get(recreated);
+            main(()->{FakeEngines.deliver(rotation,"late recreation result");return null;});
+            check("recreation cancels and does not restore raw transcript",main(()->recreatedSource.getText().length()==0&&!fake.active));
+            result.putString("stream","DICTATION UI PASSED: "+passed+" (actual editable UI, injected final text, not ASR)\n");finish(-1,result);
+        }catch(Throwable t){result.putString("stream","DICTATION UI FAILED: "+t+"\n");finish(0,result);}
+        finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
+    }
     @Override public void onStart(){
+        if(dictationUi){runDictationUi();return;}
         if(youtubeDemo){runYouTubeDemo();return;}
         if(nativeMedia){NativeMediaRegression.run(this);return;}
         if(safUi){SafUiRegression.run(this);return;}

@@ -149,6 +149,14 @@ final class LanguageOutputFlow {
         return SourceValidation.accept(cleaned);
     }
 
+    /** Raw dictation preserves exact provider bytes/characters; validation is not rewriting. */
+    static SourceValidation validateRawTranscript(String raw,float confidence,boolean cancelled){
+        if(!Float.isFinite(confidence))return SourceValidation.reject("Invalid recognition confidence. Try again.");
+        if(raw!=null&&raw.length()>MAX_SOURCE_CHARS)return SourceValidation.reject("Source text exceeds "+MAX_SOURCE_CHARS+" characters.");
+        SourceValidation checked=validateSource(raw,confidence,cancelled);
+        return checked.ok?SourceValidation.accept(raw):checked;
+    }
+
     /** Returns true when text contains Tamil or Telugu Unicode letters. */
     static boolean containsIndicScript(String text) {
         if (text == null) return false;
