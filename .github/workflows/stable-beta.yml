@@ -234,6 +234,8 @@ jobs:
             test -s "playback-runtime-api${api}.txt"
             ! grep -F 'FATAL EXCEPTION' "playback-runtime-api${api}.txt"
           done
+          test -s Buddy-B28-Playback-api30.mp4
+          sha256sum -c playback-demo-api30.sha256
           test -s Buddy-B28-Playback-demo.mp4
           sha256sum -c playback-demo.sha256
           stat -c 'APK bytes: %s' Buddy-B20-debug.apk | tee apk-size.txt
@@ -292,6 +294,7 @@ jobs:
             playback-demo*.sha256
             playback-demo*.png
             Buddy-B28-Playback-demo.mp4
+            Buddy-B28-Playback-api30.mp4
             dictation-ui-api*.txt
             dictation-runtime-api*.txt
             youtube-demo-status.txt

@@ -695,11 +695,21 @@ public final class LaunchRegression extends Instrumentation {
     private void runPlaybackDemo(){
         Bundle result=new Bundle();
         final String pkg="org.buddy.fixture.playback";
+        final ArrayDeque<String> transitions=new ArrayDeque<>();
+        final java.util.function.Consumer<String> record=(value)->{
+            if(transitions.size()>=80)transitions.removeFirst();
+            transitions.addLast(SystemClock.elapsedRealtime()+" "+value);
+        };
         try{
             ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
             Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             waitFor("Buddy command activity focused",activity::hasWindowFocus);
             rebindAccessibility();
+            main(()->{
+                JoyControls.launchTraceObserver=t->record.accept("trace="+t+" pending="+(Session.pending!=null)+" capture="+Session.fresh());
+                JoyControls.launchWindowPackageObserver=p->record.accept("event="+p+" pending="+(Session.pending!=null));
+                return null;
+            });
             main(()->{MainActivity.manualEngines=fake;return null;});
             Field offlineField=MainActivity.class.getDeclaredField("offlineOnly");offlineField.setAccessible(true);
             main(()->{((android.widget.Switch)offlineField.get(activity)).setChecked(false);return null;});
@@ -721,6 +731,7 @@ public final class LaunchRegression extends Instrumentation {
                 inject("click: "+label);
                 waitFor("actual one-action review",()->BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.REVIEW);
                 check(label+" proposal did not execute",main(()->!pkg.equals(foreground())&&Session.pending==null));
+                main(()->{transitions.clear();record.accept("review start label="+label+" capture="+Session.fresh());return null;});
                 clickVisibleReview("Approve one action and return to app");
                 clickText("Arm action");
                 waitFor("returned to exact fixture with one pending action",()->pkg.equals(foreground())&&Session.pending!=null&&Session.pending.target.equals(label));
@@ -750,8 +761,14 @@ public final class LaunchRegression extends Instrumentation {
             Thread.sleep(1000);
             check("five independent accepted operations, audio stopped, no listener or replay",main(()->engineStatus().startsWith("Engine STOPPED | accepted 5 | state 1")&&Session.pending==null&&!fake.active&&BuddyListenService.instance==null));
             result.putString("stream","PLAYBACK DEMO PASSED: "+passed+" (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)\n");finish(-1,result);
-        }catch(Throwable t){result.putString("stream","PLAYBACK DEMO FAILED: "+t+"\n");finish(0,result);}
-        finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
+        }catch(Throwable t){
+            try{
+                String snapshot=main(()->"foreground="+foreground()+" pending="+(Session.pending!=null)+" capture="+Session.fresh()+" phase="+BuddyTaskStatus.current().phase()+" engine="+(pkg.equals(foreground())?engineStatus():"not fixture")+"\n"+String.join("\n",transitions));
+                Bundle diagnostics=new Bundle();diagnostics.putString("stream","PLAYBACK FAILURE DIAGNOSTICS: "+snapshot+"\n");sendStatus(0,diagnostics);
+            }catch(Throwable diagnosticFailure){Bundle diagnostic=new Bundle();diagnostic.putString("stream","PLAYBACK FAILURE DIAGNOSTIC ERROR: "+diagnosticFailure+"\n");sendStatus(0,diagnostic);}
+            result.putString("stream","PLAYBACK DEMO FAILED: "+t+"\n");finish(0,result);
+        }
+        finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
     }
     @Override public void onStart(){
         if(playbackDemo){runPlaybackDemo();return;}
