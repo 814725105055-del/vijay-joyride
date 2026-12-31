@@ -45,7 +45,14 @@ adb shell sha256sum /sdcard/Download/b29_original_tone.wav /sdcard/Download/b29_
 # The existing test permission is needed only to exercise the injected manual speech callback.
 adb shell pm grant "$package" android.permission.RECORD_AUDIO
 trap 'adb shell input keyevent 224 >/dev/null 2>&1 || true; adb shell input keyevent 82 >/dev/null 2>&1 || true' EXIT
+# Capture only emulator synthetic picker/fixture diagnostics, even on failure.
+adb shell content query --uri content://media/external/file --projection _display_name:mime_type --where "\"_display_name LIKE 'b29_%'\"" > "local-audio-mediastore-api${api}.txt" 2>&1 || true
 adb shell am instrument -w -r -e localAudioUi true "$package.test/com.vijay.joyride.LaunchRegression" | tee "local-audio-ui-api${api}.txt"
+if grep -F 'LOCAL AUDIO UI FAILED:' "local-audio-ui-api${api}.txt"; then
+  adb shell dumpsys activity activities > "local-audio-failure-activity-api${api}.txt"
+  adb logcat -d -s AndroidRuntime:E MediaPlayer:E MediaPlayerNative:E > "local-audio-failure-native-api${api}.txt"
+  exit 1
+fi
 grep -Fx 'INSTRUMENTATION_RESULT: stream=LOCAL AUDIO UI PASSED: 17 (real SAF Downloads, actual MediaPlayer, typed and injected final, not ASR)' "local-audio-ui-api${api}.txt"
 if grep -F 'LOCAL AUDIO UI FAILED:' "local-audio-ui-api${api}.txt"; then exit 1; fi
 adb shell sha256sum /sdcard/Download/b29_original_tone.wav /sdcard/Download/b29_bad.wav | tr -d '\r' > "local-audio-device-after-api${api}.txt"

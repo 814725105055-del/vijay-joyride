@@ -787,6 +787,16 @@ public final class LaunchRegression extends Instrumentation {
         }
         return false;
     }
+    private void describeLocalAudioUi(AccessibilityNodeInfo node,StringBuilder out,int depth){
+        if(node==null||depth>14||out.length()>10000)return;
+        if(node.isVisibleToUser()){
+            android.graphics.Rect b=new android.graphics.Rect();node.getBoundsInScreen(b);
+            out.append("UI depth=").append(depth).append(" pkg=").append(node.getPackageName()).append(" type=").append(node.getClassName())
+                .append(" text=").append(node.getText()).append(" desc=").append(node.getContentDescription()).append(" enabled=").append(node.isEnabled())
+                .append(" clickable=").append(node.isClickable()).append(" bounds=").append(b).append('\n');
+        }
+        for(int j=0;j<node.getChildCount()&&out.length()<10000;j++)describeLocalAudioUi(node.getChild(j),out,depth+1);
+    }
     private void chooseAudio(String filename)throws Exception{
         clickVisibleReview("Select local audio (SAF)");
         waitFor("actual audio DocumentsUI",this::documentsUi);
@@ -800,7 +810,24 @@ public final class LaunchRegression extends Instrumentation {
             }
         }
         waitFor("real local audio document visible",()->audioPickerNode(ui.getRootInActiveWindow(),filename)!=null);
-        if(!pickerClick(filename))throw new AssertionError("Could not select local audio");
+        // DocumentsUI RecyclerView holders can route taps through the directory's
+        // gesture handler rather than expose ACTION_CLICK on the title/row.
+        // Re-read the exact visible document and use a single ordinary touch if
+        // accessibility click is unavailable. The real picker must return the
+        // document; MainActivity still validates its granted URI/name/MIME.
+        AccessibilityNodeInfo exact=audioPickerNode(ui.getRootInActiveWindow(),filename);
+        if(exact==null||!exact.isEnabled()||!documentsUi())throw new AssertionError("Exact audio document unavailable or disabled: "+filename);
+        if(!pickerClick(filename)){
+            exact=audioPickerNode(ui.getRootInActiveWindow(),filename);
+            android.graphics.Rect bounds=new android.graphics.Rect(),window=new android.graphics.Rect();
+            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
+            if(exact==null||root==null||!exact.isVisibleToUser()||!exact.isEnabled()||!documentsUi())throw new AssertionError("Audio document changed before touch: "+filename);
+            exact.getBoundsInScreen(bounds);root.getBoundsInScreen(window);
+            if(bounds.isEmpty()||!window.contains(bounds.centerX(),bounds.centerY()))throw new AssertionError("Audio document outside visible picker: "+filename);
+            Bundle info=new Bundle();info.putString("stream","PICKER genuine touch on exact enabled filename "+filename+" bounds="+bounds+"\n");sendStatus(0,info);
+            shell("input tap "+bounds.centerX()+" "+bounds.centerY());
+        }
+        waitFor("real picker returned after selecting "+filename,()->!documentsUi());
     }
     private LocalAudioController localController(Activity a)throws Exception{
         Field f=MainActivity.class.getDeclaredField("localAudio");f.setAccessible(true);return (LocalAudioController)f.get(a);
@@ -885,7 +912,11 @@ public final class LaunchRegression extends Instrumentation {
             check("real screen-off cancellation releases engine",main(()->audioState(a,LocalAudioController.State.RELEASED)&&!localController(a).snapshot().consent()));
             shell("input keyevent 224");shell("input keyevent 82");
             result.putString("stream","LOCAL AUDIO UI PASSED: "+passed+" (real SAF Downloads, actual MediaPlayer, typed and injected final, not ASR)\n");finish(-1,result);
-        }catch(Throwable t){result.putString("stream","LOCAL AUDIO UI FAILED: "+t+"\n");finish(0,result);}
+        }catch(Throwable t){
+            StringBuilder uiReport=new StringBuilder();
+            try{describeLocalAudioUi(ui.getRootInActiveWindow(),uiReport,0);}catch(Throwable diagnostic){uiReport.append("UI diagnostic error: ").append(diagnostic);}
+            result.putString("stream","LOCAL AUDIO UI FAILED: "+t+"\n"+uiReport+"\n");finish(0,result);
+        }
         finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
     }
     @Override public void onStart(){
