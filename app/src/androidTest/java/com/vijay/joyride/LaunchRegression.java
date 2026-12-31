@@ -788,14 +788,14 @@ public final class LaunchRegression extends Instrumentation {
         return false;
     }
     private void describeLocalAudioUi(AccessibilityNodeInfo node,StringBuilder out,int depth){
-        if(node==null||depth>14||out.length()>10000)return;
+        if(node==null||depth>24||out.length()>16000)return;
         if(node.isVisibleToUser()){
             android.graphics.Rect b=new android.graphics.Rect();node.getBoundsInScreen(b);
             out.append("UI depth=").append(depth).append(" pkg=").append(node.getPackageName()).append(" type=").append(node.getClassName())
                 .append(" text=").append(node.getText()).append(" desc=").append(node.getContentDescription()).append(" enabled=").append(node.isEnabled())
                 .append(" clickable=").append(node.isClickable()).append(" bounds=").append(b).append('\n');
         }
-        for(int j=0;j<node.getChildCount()&&out.length()<10000;j++)describeLocalAudioUi(node.getChild(j),out,depth+1);
+        for(int j=0;j<node.getChildCount()&&out.length()<16000;j++)describeLocalAudioUi(node.getChild(j),out,depth+1);
     }
     private void chooseAudio(String filename)throws Exception{
         clickVisibleReview("Select local audio (SAF)");
@@ -808,6 +808,13 @@ public final class LaunchRegression extends Instrumentation {
                 waitFor("Downloads root displayed",()->audioPickerNode(ui.getRootInActiveWindow(),"Downloads")!=null);
                 if(!pickerClick("Downloads"))throw new AssertionError("Could not open Downloads");
             }
+        }
+        // API30 grid showed the exact filename but neither accessibility click
+        // nor a touch on its title activated the document. Use the actual list
+        // mode, where a single tap in the named file row is unambiguous.
+        if(audioPickerNode(ui.getRootInActiveWindow(),"List view")!=null){
+            if(!pickerClick("List view"))throw new AssertionError("Could not switch DocumentsUI to list view");
+            waitFor("DocumentsUI list mode",()->audioPickerNode(ui.getRootInActiveWindow(),"Grid view")!=null);
         }
         waitFor("real local audio document visible",()->audioPickerNode(ui.getRootInActiveWindow(),filename)!=null);
         // DocumentsUI RecyclerView holders can route taps through the directory's
@@ -824,8 +831,23 @@ public final class LaunchRegression extends Instrumentation {
             if(exact==null||root==null||!exact.isVisibleToUser()||!exact.isEnabled()||!documentsUi())throw new AssertionError("Audio document changed before touch: "+filename);
             exact.getBoundsInScreen(bounds);root.getBoundsInScreen(window);
             if(bounds.isEmpty()||!window.contains(bounds.centerX(),bounds.centerY()))throw new AssertionError("Audio document outside visible picker: "+filename);
-            Bundle info=new Bundle();info.putString("stream","PICKER genuine touch on exact enabled filename "+filename+" bounds="+bounds+"\n");sendStatus(0,info);
-            shell("input tap "+bounds.centerX()+" "+bounds.centerY());
+            StringBuilder hierarchy=new StringBuilder();
+            for(AccessibilityNodeInfo n=exact;n!=null;n=n.getParent()){
+                android.graphics.Rect b=new android.graphics.Rect();n.getBoundsInScreen(b);
+                hierarchy.append(n.getClassName()).append(" bounds=").append(b).append(" enabled=").append(n.isEnabled()).append(" actions=").append(n.getActionList()).append('\n');
+            }
+            Bundle info=new Bundle();info.putString("stream","PICKER genuine touch on exact enabled filename "+filename+" bounds="+bounds+"\n"+hierarchy);sendStatus(0,info);
+            // Inject one normal touchscreen tap through UiAutomation; check both
+            // events were accepted. No provider or app action is invoked directly.
+            long now=SystemClock.uptimeMillis();
+            android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,bounds.centerX(),bounds.centerY(),0);
+            android.view.MotionEvent up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,bounds.centerX(),bounds.centerY(),0);
+            down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            try{
+                if(!ui.injectInputEvent(down,true))throw new AssertionError("Picker down injection refused");
+                Thread.sleep(80);
+                if(!ui.injectInputEvent(up,true))throw new AssertionError("Picker up injection refused");
+            }finally{down.recycle();up.recycle();}
         }
         waitFor("real picker returned after selecting "+filename,()->!documentsUi());
     }
@@ -914,7 +936,14 @@ public final class LaunchRegression extends Instrumentation {
             result.putString("stream","LOCAL AUDIO UI PASSED: "+passed+" (real SAF Downloads, actual MediaPlayer, typed and injected final, not ASR)\n");finish(-1,result);
         }catch(Throwable t){
             StringBuilder uiReport=new StringBuilder();
-            try{describeLocalAudioUi(ui.getRootInActiveWindow(),uiReport,0);}catch(Throwable diagnostic){uiReport.append("UI diagnostic error: ").append(diagnostic);}
+            try{describeLocalAudioUi(ui.getRootInActiveWindow(),uiReport,0);
+                if(documentsUi()){
+                    android.graphics.Bitmap bitmap=ui.takeScreenshot();
+                    if(bitmap!=null)try(java.io.FileOutputStream out=new java.io.FileOutputStream(new java.io.File(getTargetContext().getCacheDir(),"b29-picker-failure.png"))){
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out);
+                    }finally{bitmap.recycle();}
+                }
+            }catch(Throwable diagnostic){uiReport.append("UI diagnostic error: ").append(diagnostic);}
             result.putString("stream","LOCAL AUDIO UI FAILED: "+t+"\n"+uiReport+"\n");finish(0,result);
         }
         finally{try{main(()->{MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}

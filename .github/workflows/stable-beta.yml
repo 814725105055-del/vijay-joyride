@@ -311,6 +311,7 @@ jobs:
             local-audio-evidence-api*/b29_original_tone.wav
             local-audio-evidence-api*/b29_original_readback.wav
             local-audio-evidence-api*/b29_bad.wav
+            local-audio-evidence-api*/picker-failure.png
             dictation-ui-api*.txt
             dictation-runtime-api*.txt
             youtube-demo-status.txt

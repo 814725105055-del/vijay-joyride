@@ -51,6 +51,12 @@ adb shell am instrument -w -r -e localAudioUi true "$package.test/com.vijay.joyr
 if grep -F 'LOCAL AUDIO UI FAILED:' "local-audio-ui-api${api}.txt"; then
   adb shell dumpsys activity activities > "local-audio-failure-activity-api${api}.txt"
   adb logcat -d -s AndroidRuntime:E MediaPlayer:E MediaPlayerNative:E > "local-audio-failure-native-api${api}.txt"
+  # Screenshot only taken when real synthetic DocumentsUI was foreground.
+  if adb exec-out run-as "$package" cat cache/b29-picker-failure.png > "local-audio-evidence-api${api}/picker-failure.png"; then
+    : 
+  else
+    rm -f "local-audio-evidence-api${api}/picker-failure.png"
+  fi
   exit 1
 fi
 grep -Fx 'INSTRUMENTATION_RESULT: stream=LOCAL AUDIO UI PASSED: 17 (real SAF Downloads, actual MediaPlayer, typed and injected final, not ASR)' "local-audio-ui-api${api}.txt"
