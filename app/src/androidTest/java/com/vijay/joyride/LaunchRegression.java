@@ -783,7 +783,13 @@ public final class LaunchRegression extends Instrumentation {
     }
     private boolean pickerClick(String label){
         for(AccessibilityNodeInfo n=audioPickerNode(ui.getRootInActiveWindow(),label);n!=null;n=n.getParent()){
-            if(n.isEnabled()&&n.isClickable()&&n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+            // Actual API30 evidence: file holder advertises ACTION_CLICK from
+            // RecyclerView accessibility delegate while isClickable() is false.
+            // Honor the real advertised interaction instead of ignoring it.
+            if(n.isEnabled()&&n.isVisibleToUser()&&n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)){
+                Bundle diag=new Bundle();diag.putString("stream","PICKER advertised ACTION_CLICK for "+label+" on "+n.getClassName()+" clickable="+n.isClickable()+"\n");sendStatus(0,diag);
+                if(n.performAction(AccessibilityNodeInfo.ACTION_CLICK))return true;
+            }
         }
         return false;
     }
@@ -809,46 +815,16 @@ public final class LaunchRegression extends Instrumentation {
                 if(!pickerClick("Downloads"))throw new AssertionError("Could not open Downloads");
             }
         }
-        // API30 grid showed the exact filename but neither accessibility click
-        // nor a touch on its title activated the document. Use the actual list
-        // mode, where a single tap in the named file row is unambiguous.
-        if(audioPickerNode(ui.getRootInActiveWindow(),"List view")!=null){
-            if(!pickerClick("List view"))throw new AssertionError("Could not switch DocumentsUI to list view");
-            waitFor("DocumentsUI list mode",()->audioPickerNode(ui.getRootInActiveWindow(),"Grid view")!=null);
-        }
+        // Wait for actual loaded content before touching any toolbar control;
+        // previous conditional skipped list toggle during initial async load.
         waitFor("real local audio document visible",()->audioPickerNode(ui.getRootInActiveWindow(),filename)!=null);
-        // DocumentsUI RecyclerView holders can route taps through the directory's
-        // gesture handler rather than expose ACTION_CLICK on the title/row.
-        // Re-read the exact visible document and use a single ordinary touch if
-        // accessibility click is unavailable. The real picker must return the
-        // document; MainActivity still validates its granted URI/name/MIME.
+        // Start with the exact document holder's real advertised action in its
+        // current layout; grid/list are both valid, no guessed coordinates.
+
+        // Real picker result and MainActivity URI/name/MIME checks remain mandatory.
         AccessibilityNodeInfo exact=audioPickerNode(ui.getRootInActiveWindow(),filename);
         if(exact==null||!exact.isEnabled()||!documentsUi())throw new AssertionError("Exact audio document unavailable or disabled: "+filename);
-        if(!pickerClick(filename)){
-            exact=audioPickerNode(ui.getRootInActiveWindow(),filename);
-            android.graphics.Rect bounds=new android.graphics.Rect(),window=new android.graphics.Rect();
-            AccessibilityNodeInfo root=ui.getRootInActiveWindow();
-            if(exact==null||root==null||!exact.isVisibleToUser()||!exact.isEnabled()||!documentsUi())throw new AssertionError("Audio document changed before touch: "+filename);
-            exact.getBoundsInScreen(bounds);root.getBoundsInScreen(window);
-            if(bounds.isEmpty()||!window.contains(bounds.centerX(),bounds.centerY()))throw new AssertionError("Audio document outside visible picker: "+filename);
-            StringBuilder hierarchy=new StringBuilder();
-            for(AccessibilityNodeInfo n=exact;n!=null;n=n.getParent()){
-                android.graphics.Rect b=new android.graphics.Rect();n.getBoundsInScreen(b);
-                hierarchy.append(n.getClassName()).append(" bounds=").append(b).append(" enabled=").append(n.isEnabled()).append(" actions=").append(n.getActionList()).append('\n');
-            }
-            Bundle info=new Bundle();info.putString("stream","PICKER genuine touch on exact enabled filename "+filename+" bounds="+bounds+"\n"+hierarchy);sendStatus(0,info);
-            // Inject one normal touchscreen tap through UiAutomation; check both
-            // events were accepted. No provider or app action is invoked directly.
-            long now=SystemClock.uptimeMillis();
-            android.view.MotionEvent down=android.view.MotionEvent.obtain(now,now,android.view.MotionEvent.ACTION_DOWN,bounds.centerX(),bounds.centerY(),0);
-            android.view.MotionEvent up=android.view.MotionEvent.obtain(now,now+80,android.view.MotionEvent.ACTION_UP,bounds.centerX(),bounds.centerY(),0);
-            down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            try{
-                if(!ui.injectInputEvent(down,true))throw new AssertionError("Picker down injection refused");
-                Thread.sleep(80);
-                if(!ui.injectInputEvent(up,true))throw new AssertionError("Picker up injection refused");
-            }finally{down.recycle();up.recycle();}
-        }
+        if(!pickerClick(filename))throw new AssertionError("Exact document holder advertised action did not accept: "+filename);
         waitFor("real picker returned after selecting "+filename,()->!documentsUi());
     }
     private LocalAudioController localController(Activity a)throws Exception{
