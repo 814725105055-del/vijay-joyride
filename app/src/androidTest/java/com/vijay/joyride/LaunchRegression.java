@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));start();}
+    private boolean nativeMedia,compatibility;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -80,7 +80,9 @@ public final class LaunchRegression extends Instrumentation {
     }
     private String shellText(String cmd)throws Exception{
         try(ParcelFileDescriptor p=ui.executeShellCommand(cmd);InputStream in=new FileInputStream(p.getFileDescriptor())){
-            return new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).trim();
+            ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+            byte[] buffer=new byte[4096];int n;while((n=in.read(buffer))!=-1)bytes.write(buffer,0,n);
+            return new String(bytes.toByteArray(),java.nio.charset.StandardCharsets.UTF_8).trim();
         }
     }
     private void openFixture(String pkg)throws Exception{
@@ -383,7 +385,7 @@ public final class LaunchRegression extends Instrumentation {
         // Try a benign offline status utterance. Record whether actual TTS playback was available.
         main(()->{
             Method say=JoyControls.class.getDeclaredMethod("speakStatus",String.class);say.setAccessible(true);
-            say.invoke(JoyControls.instance,"Synthetic status. ".repeat(40));
+            say.invoke(JoyControls.instance,String.join("",Collections.nCopies(40,"Synthetic status. ")));
             return null;
         });
         long speechDeadline=SystemClock.elapsedRealtime()+3000;
@@ -445,8 +447,93 @@ public final class LaunchRegression extends Instrumentation {
         check("English spoken stop ended service",true);
         main(()->{BuddyListenService.engines=BuddyListenService.ANDROID_ENGINES;return null;});
     }
+    /** API30/31-only focused synthetic acceptance, separate from the original 43. */
+    private void sampleMemory(String phase)throws Exception{
+        Debug.MemoryInfo app=new Debug.MemoryInfo();Debug.getMemoryInfo(app);
+        android.app.ActivityManager manager=(android.app.ActivityManager)getTargetContext().getSystemService(Context.ACTIVITY_SERVICE);
+        android.app.ActivityManager.MemoryInfo system=new android.app.ActivityManager.MemoryInfo();manager.getMemoryInfo(system);
+        String rss="unavailable";
+        try(BufferedReader reader=new BufferedReader(new FileReader("/proc/self/status"))){
+            String line;while((line=reader.readLine())!=null){if(line.startsWith("VmRSS:")){rss=line.substring(6).trim();break;}}
+        }catch(IOException ignored){}
+        if(app.getTotalPss()<=0||system.totalMem<=0)throw new AssertionError("Memory sample unavailable");
+        Bundle report=new Bundle();report.putString("stream","COMPAT MEMORY api="+Build.VERSION.SDK_INT+" phase="+phase+" appPssKiB="+app.getTotalPss()+" processVmRSS="+rss+" deviceTotalBytes="+system.totalMem+" lowMemory="+system.lowMemory+" (emulator, synthetic recognizer)\n");sendStatus(0,report);
+    }
+    private void runCompatibility(){
+        Bundle result=new Bundle();
+        try{
+            check("Android API 30 or 31",Build.VERSION.SDK_INT==30||Build.VERSION.SDK_INT==31);
+            ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            check("clean onboarding starts without permissions",main(()->!WelcomeActivity.completed(getTargetContext())&&getTargetContext().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED));
+            clickText("Start");clickText("Use typing instead");clickText("Continue without cursor");
+            waitFor("explicit onboarding completed",()->WelcomeActivity.completed(getTargetContext()));
+            check("explicit no-permission onboarding completed",true);
+            sampleMemory("idle-after-onboarding");
+            // Existing permission granted only on disposable emulator AFTER explicit onboarding.
+            shell("pm grant "+NEW+" android.permission.RECORD_AUDIO");
+            check("existing microphone permission available",main(()->getTargetContext().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED));
+            // No POST_NOTIFICATIONS grant on API30/31; it did not exist yet.
+            String component=NEW+"/com.vijay.joyride.JoyControls";
+            shell("settings --user current put secure enabled_accessibility_services "+component);
+            shell("settings --user current put secure accessibility_enabled 1");
+            waitFor("compat accessibility service bound",()->JoyControls.instance!=null);
+            check("exact accessibility service enabled",component.equals(shellText("settings --user current get secure enabled_accessibility_services")));
+            main(()->{BuddyListenService.engines=fake;return null;});
+            openFixture(EXTRA);
+            waitFor("compat safe overlay",()->JoyControls.instance.voiceAllowed()&&visible());
+            check("protected fixture cannot be resolved",main(()->AppLauncher.find(JoyControls.instance,"Sample Bank").isEmpty()));
+            startListening(true);
+            check("real foreground service accepted explicit online selection with silent synthetic recognizer",main(()->fake.active&&BuddyListenService.instance!=null));
+            sampleMemory("active-synthetic-listener");
+            // Negative utterances run before any accepted launch; require a fresh listener.
+            final ArrayList<JoyControls.LaunchTrace> refusedTrace=new ArrayList<>();
+            main(()->{JoyControls.launchTraceObserver=refusedTrace::add;return null;});
+            try {
+                RecognitionListener beforeNoWake=main(()->fake.listener);
+                int startsBeforeNoWake=main(()->fake.starts);
+                inject("open Sample Notebook");
+                waitFor("compat no-wake refused and fresh listener ready",()->fake.active&&fake.listener!=beforeNoWake&&fake.starts>startsBeforeNoWake
+                    &&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.NO_WAKE);
+                check("no-wake exact phrase refused, foreground unchanged, no launch accepted",main(()->EXTRA.equals(foreground())
+                    &&!refusedTrace.contains(JoyControls.LaunchTrace.ACCEPT)&&!refusedTrace.contains(JoyControls.LaunchTrace.REQUEST)));
+                RecognitionListener beforeNegation=main(()->fake.listener);
+                int startsBeforeNegation=main(()->fake.starts);
+                inject("Buddy do not open Sample Notebook");
+                waitFor("compat negation refused",()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.REJECTED);
+                waitFor("compat fresh listener after negation",()->fake.active&&fake.listener!=beforeNegation&&fake.starts>startsBeforeNegation);
+                check("explicit wake negation refused, foreground unchanged, no launch accepted",main(()->EXTRA.equals(foreground())
+                    &&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.REJECTED
+                    &&!refusedTrace.contains(JoyControls.LaunchTrace.ACCEPT)&&!refusedTrace.contains(JoyControls.LaunchTrace.REQUEST)));
+            } finally { main(()->{JoyControls.launchTraceObserver=null;return null;}); }
+            inject("Buddy calculate 12 * 3");
+            waitFor("compat local calculation",()->BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.LOCAL_COMPLETED&&"Result: 36".equals(BuddyTaskStatus.current().localResult()));
+            check("actual local calculation output",true);
+            inject("Buddy open Sample Notebook");
+            waitFor("compat exact foreground verified",()->NOTE.equals(foreground())&&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.FOREGROUND_VERIFIED);
+            check("actual exact safe fixture opened",true);
+            waitFor("compat ready after status",()->fake.active);
+            final RecognitionListener stale=main(()->fake.listener);
+            int cancels=main(()->fake.cancels),destroys=main(()->fake.destroys);
+            openFixture(BANK);
+            waitFor("compat payment-window cutoff",()->!visible()&&!fake.active&&!JoyControls.instance.voiceAllowed()&&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.PROTECTED);
+            check("synthetic payment window stopped mic and hid overlay",main(()->fake.cancels>cancels&&fake.destroys>destroys&&!motionActive()&&Session.pending==null&&!Session.fresh()));
+            main(()->{FakeEngines.deliver(stale,"Buddy open Sample Notebook");return null;});
+            openFixture(EXTRA);
+            waitFor("compat safe re-entry",()->visible()&&fake.active);
+            Thread.sleep(750);
+            check("stale protected callback never replayed",main(()->EXTRA.equals(foreground())));
+            inject("Hey Buddy stop listening");
+            waitFor("compat explicit stop",()->BuddyListenService.instance==null&&!fake.active);
+            check("explicit stop ended service",true);
+            sampleMemory("after-stop");
+            main(()->{BuddyListenService.engines=BuddyListenService.ANDROID_ENGINES;return null;});
+            result.putString("stream","COMPATIBILITY PASSED: "+passed+" (API"+Build.VERSION.SDK_INT+", synthetic, not physical)\n");finish(-1,result);
+        }catch(Throwable t){result.putString("stream","COMPATIBILITY FAILED: "+t+"\n");finish(0,result);}
+    }
     @Override public void onStart(){
         if(nativeMedia){NativeMediaRegression.run(this);return;}
+        if(compatibility){runCompatibility();return;}
         Bundle result=new Bundle();
         try{scenario();result.putString("stream","SYNTHETIC REGRESSIONS PASSED: "+passed+" (not ASR, not physical)\n");finish(-1,result);}
         catch(Throwable t){result.putString("stream","SYNTHETIC REGRESSION FAILED: "+t+"\n");finish(0,result);}

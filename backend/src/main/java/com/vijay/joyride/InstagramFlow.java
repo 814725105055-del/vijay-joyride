@@ -13,7 +13,7 @@ final class InstagramFlow {
     boolean active(){return active;}
     void cancel(){active=false;sequence++;}
     void start(String user,String message){
-        if(active||!user.matches("[A-Za-z0-9._]{1,30}")||message.isBlank())return;
+        if(active||!user.matches("[A-Za-z0-9._]{1,30}")||message.codePoints().allMatch(Character::isWhitespace))return;
         active=true;long ticket=++sequence;
         try{c.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://www.instagram.com/"+user+"/")).setPackage(PKG).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));}
         catch(RuntimeException e){finish(false,"Instagram unavailable.");return;}
@@ -85,7 +85,7 @@ final class InstagramFlow {
             }
             if(exact){
                 if(phase==0&&buttons==1&&button.performAction(AccessibilityNodeInfo.ACTION_CLICK)){again(ticket,user,message,1,deadline);return;}
-                if(phase==1&&entries==1&&(entry.getText()==null||entry.getText().toString().isBlank())){
+                if(phase==1&&entries==1&&(entry.getText()==null||entry.getText().toString().codePoints().allMatch(Character::isWhitespace))){
                     Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,message);
                     if(entry.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b)){again(ticket,user,message,2,deadline);return;}
                 }

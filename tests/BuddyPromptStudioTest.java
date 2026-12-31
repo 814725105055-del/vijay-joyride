@@ -20,6 +20,7 @@ public final class BuddyPromptStudioTest {
         check(BuddyPromptStudio.build(3,"Build Buddy",2).contains("Telugu script"));
         check(BuddyPromptStudio.build(1,"Workshop ideas",3).contains("Tanglish"));
         rejects(-1,"task");rejects(4,"task");rejects(0,null);rejects(0,"");rejects(0,"x".repeat(2201));
+        rejects(0,"\u2003\t\u3000");
         rejects(0,"send money to someone");rejects(0,"password abc");rejects(0,"contact me at test@example.com");rejects(0,"pay 100 to Ravi");rejects(0,"open GPay");
         System.out.println("Buddy Prompt Studio: "+count+" checks passed");
     }

@@ -8,6 +8,6 @@ final class RecipientGuard {
             (observed.matches("[+0-9() .-]+")&&e164.matches("\\+[1-9][0-9]{7,14}")&&digits.equals(e164.substring(1)));
     }
     static boolean maySend(boolean alreadyClicked,int exactHeaders,int totalHeaders,int composers,int sendButtons,String observed,String authorized){
-        return !alreadyClicked&&exactHeaders==1&&totalHeaders==1&&composers==1&&sendButtons==1&&authorized!=null&&!authorized.isBlank()&&authorized.equals(observed);
+        return !alreadyClicked&&exactHeaders==1&&totalHeaders==1&&composers==1&&sendButtons==1&&authorized!=null&&!authorized.codePoints().allMatch(Character::isWhitespace)&&authorized.equals(observed);
     }
 }

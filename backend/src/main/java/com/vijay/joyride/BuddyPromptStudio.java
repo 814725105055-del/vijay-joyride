@@ -4,7 +4,7 @@ package com.vijay.joyride;
 final class BuddyPromptStudio {
     static final String[] MODES={"Coding / debugging","Content ideas","Reel / video script","Project / task plan"};
     static String build(int mode,String task,int language){
-        if(mode<0||mode>=MODES.length||task==null||task.isBlank()||task.length()>2200
+        if(mode<0||mode>=MODES.length||task==null||task.codePoints().allMatch(Character::isWhitespace)||task.length()>2200
             ||!PrivacyPolicy.cloudTextAllowed(task)||PaymentDraft.looksLikePayment(task)||AppSafety.financial("",task))
             throw new IllegalArgumentException("Enter a non-private, non-financial task of up to 2200 characters.");
         String format=switch(mode){

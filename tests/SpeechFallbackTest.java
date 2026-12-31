@@ -17,6 +17,8 @@ public final class SpeechFallbackTest {
         f=new SpeechFallback("ta-IN",false,false,true);ok(f.current()==null);
         f=new SpeechFallback("en-IN",true,false,true);ok(f.current().language().equals("en-IN"));ok(f.next()&&f.current().language().equals("en-US"));ok(!f.next());
         f=new SpeechFallback("ta-IN",false,true,false);ok(f.current()==null);
+        f=new SpeechFallback(null,true,false,false);ok(f.current()!=null&&f.current().language()==null);
+        ok(f.next()&&"en-IN".equals(f.current().language()));
         System.out.println(count+" speech recovery policy checks passed");
     }
 }

@@ -50,6 +50,8 @@ public class WakeCommandTest {
             "call Test Person","type: Hi","open","open Google and send money","open Google pay",
             "open Gemini? call Test Person","stop listening","go home"};
         for(String command:rejected)eq(WakeCommand.explicitApp(command),null);
+        eq(WakeCommand.extract("open Sample Notebook",false),null);
+        eq(WakeCommand.explicitApp(WakeCommand.extract("Buddy do not open Sample Notebook",false)),null);
         System.out.println("Explicit launch grammar: "+explicit.length+"/"+explicit.length+" positive, "+rejected.length+"/"+rejected.length+" negative examples (text, not ASR).");
         long start=System.nanoTime();for(int i=0;i<10000;i++){WakeCommand.extract("Hey Buddy open WhatsApp",false);BuddyCommand.parse("open WhatsApp");}
         System.out.printf("Wake/message, mixed-script launch, stop and negative transcript tests passed; mean parser time %.3f ms (host JVM, not device).%n",(System.nanoTime()-start)/1e10);

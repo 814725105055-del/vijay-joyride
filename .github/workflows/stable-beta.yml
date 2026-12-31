@@ -104,11 +104,41 @@ jobs:
           diff -u old-permissions.txt candidate-permissions.txt
           cat candidate-permissions.txt
           sha256sum Buddy-B20-debug.apk
+      - name: Prepare independent MP4 decoder on disposable CI runner
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          command -v ffmpeg
+          command -v ffprobe
+          { ffmpeg -version; ffprobe -version; } | tee media-toolchain.txt
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Verify low-resource Android 11 (API 30) clean install and safety
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          cores: 2
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 2048
+          disable-animations: false
+          script: bash tests/android_low_resource.sh 30
+      - name: Verify low-resource Android 12 (API 31) clean install and safety
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 31
+          target: google_apis
+          arch: x86_64
+          cores: 2
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 2048
+          disable-animations: false
+          script: bash tests/android_low_resource.sh 31
       - name: Verify clean Android 14 installation (no old Buddy, no granted permissions)
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -180,6 +210,9 @@ jobs:
           test ! -f legacy-smoke-failed
           grep -F 'COEXISTENCE PASSED:' coexistence.txt
           grep -F 'NATIVE MEDIA INDEPENDENT READBACK PASSED:' native-media-readback.txt
+          grep -F 'COMPAT API 30: clean install / launch / 14 synthetic checks / measured PSS / strict fatal gate PASS' compat-api30.txt
+          grep -F 'COMPAT API 31: clean install / launch / 14 synthetic checks / measured PSS / strict fatal gate PASS' compat-api31.txt
+          stat -c 'APK bytes: %s' Buddy-B20-debug.apk | tee apk-size.txt
           cmp Buddy-B20-debug.apk app/build/outputs/apk/debug/app-debug.apk
           cp Buddy-B20-debug.apk Buddy.apk
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Buddy.apk | tee candidate-signature.txt
@@ -220,7 +253,12 @@ jobs:
             seed-sha256.txt
             native-media.txt
             native-media-readback.txt
+            media-toolchain.txt
             native-media-evidence/*.mp4
+            compat-api*.txt
+            compat-runtime-api*.txt
+            compat-launch-api*.txt
+            apk-size.txt
           if-no-files-found: ignore
 
 

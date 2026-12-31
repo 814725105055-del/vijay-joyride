@@ -9,7 +9,9 @@ final class SpeechFallback {
         LinkedHashSet<Mode> set=new LinkedHashSet<>();
         if(offlineAvailable)for(String language:new String[]{selected,"en-IN","en-US"})set.add(new Mode(language,true));
         if(networkAllowed&&systemAvailable)for(String language:new String[]{selected,"en-IN","en-US"})set.add(new Mode(language,false));
-        modes=List.copyOf(set);
+        ArrayList<Mode> copied=new ArrayList<>(set.size());
+        for(Mode mode:set)copied.add(Objects.requireNonNull(mode));
+        modes=Collections.unmodifiableList(copied);
     }
     Mode current(){return index<modes.size()?modes.get(index):null;}
     boolean next(){index++;return current()!=null;}

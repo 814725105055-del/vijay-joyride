@@ -18,6 +18,9 @@ public class RecipientGuardTest {
         ok(!RecipientGuard.maySend(false,1,1,1,2,body,body));
         ok(!RecipientGuard.maySend(false,1,1,1,1,"Hi",body));
         ok(!RecipientGuard.maySend(false,1,1,1,1,"", ""));
+        ok(!RecipientGuard.maySend(false,1,1,1,1,null,null));
+        ok(!RecipientGuard.maySend(false,1,1,1,1,"\u2003\u3000","\u2003\u3000"));
+        ok(RecipientGuard.maySend(false,1,1,1,1,"\u00A0","\u00A0"));
         System.out.println(count+" exact-recipient and duplicate-send boundary checks passed");
     }
 }
