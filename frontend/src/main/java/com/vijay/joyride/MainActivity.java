@@ -144,7 +144,7 @@ public final class MainActivity extends Activity {
         hero.addView(heading);main.addView(hero);
         label(main,"Ready to help • உன் உதவியாளர்",15,MUTED);
         button(main,"Start Buddy",this::startHandsFree);
-        button(main,"Stop background listening",()->{stopService(new Intent(this,BuddyListenService.class));cancelLocalAudio("Stop requested; audio released.");toast("Background listening stopped.");});
+        button(main,"Stop background listening",()->{if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();stopService(new Intent(this,BuddyListenService.class));cancelLocalAudio("Stop requested; audio released.");toast("Background listening stopped.");});
         RadioGroup modeGroup=new RadioGroup(this);modeGroup.setOrientation(RadioGroup.VERTICAL);
         RadioButton modeCmd=new RadioButton(this);modeCmd.setId(View.generateViewId());modeCmd.setText("Command (local actions / wake)");
         RadioButton modeDictate=new RadioButton(this);modeDictate.setId(View.generateViewId());modeDictate.setText("Dictate source (plain text only • no tool dispatch)");
@@ -167,7 +167,7 @@ public final class MainActivity extends Activity {
                 BuddyListenService listener=BuddyListenService.instance;
                 if(listener!=null)listener.stopForPlainTextMode();
                 if(busy)cancelAiRequest();else ++aiRequestToken;
-                clearProposal();Session.clearAction();
+                clearProposal();Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.cancelReviewReturn();
             }
             ++codeRequestToken;
             refreshModeUi();
@@ -244,7 +244,7 @@ public final class MainActivity extends Activity {
         refreshDashboard();
         proposalLabel=label(main,"",16,INK);proposalLabel.setTextIsSelectable(true);
         approve=button(main,"Approve one action and return to app",this::approveAction);
-        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction();clearProposal();if(JoyControls.instance!=null)JoyControls.instance.updateOverlay();BuddyTaskStatus.set(BuddyTaskStatus.Phase.IDLE,0,0);refreshDashboard();toast("Action cancelled.");});
+        discard=button(main,"Cancel proposed / armed action",()->{Session.clearAction();clearProposal();if(JoyControls.instance!=null){JoyControls.instance.cancelReviewReturn();JoyControls.instance.updateOverlay();}BuddyTaskStatus.set(BuddyTaskStatus.Phase.IDLE,0,0);refreshDashboard();toast("Action cancelled.");});
         LinearLayout quick=new LinearLayout(this);quick.setOrientation(LinearLayout.HORIZONTAL);main.addView(quick);
         speakerButton=button(quick,getSharedPreferences("buddy_setup",MODE_PRIVATE).getBoolean("sound",true)?"Speaker on":"Speaker off",()->autoSpeak.setChecked(!autoSpeak.isChecked()));
         speakerButton.setLayoutParams(new LinearLayout.LayoutParams(0,-2,1));
@@ -258,7 +258,7 @@ public final class MainActivity extends Activity {
         snapshotPanel=new LinearLayout(this);snapshotPanel.setOrientation(LinearLayout.VERTICAL);main.addView(snapshotPanel);
         captureLabel=label(snapshotPanel,"No snapshot",14,MUTED);
         label(snapshotPanel,"Local app context only. No screenshot collected or uploaded.",13,MUTED);
-        button(snapshotPanel,"Discard app context",()->{Session.clearCapture();Session.clearAction();clearProposal();refreshCapture();});
+        button(snapshotPanel,"Discard app context",()->{Session.clearCapture();Session.clearAction();clearProposal();if(JoyControls.instance!=null)JoyControls.instance.cancelReviewReturn();refreshCapture();});
         snapshotPanel.setVisibility(View.GONE);
 
         settingsPanel=new LinearLayout(this);settingsPanel.setOrientation(LinearLayout.VERTICAL);main.addView(settingsPanel);
@@ -745,7 +745,7 @@ public final class MainActivity extends Activity {
         }
     }
     private void proposeLocal(String kind,String target,String value){
-        clearProposal(); Session.clearAction();
+        clearProposal(); Session.clearAction();if(JoyControls.instance!=null)JoyControls.instance.cancelReviewReturn();
         if(locked()||JoyControls.instance==null||!Session.fresh()){
             showReply("First open the destination app, focus its text field if typing, and tap floating Buddy to identify the active app. No API key needed.");return;
         }
@@ -1802,11 +1802,14 @@ public final class MainActivity extends Activity {
         }
         Session.Action a=proposal;
         new AlertDialog.Builder(this).setTitle("Approve this one action?")
-            .setMessage(a.description()+"\n\nOnly approve if you recognize the target and intend this action. Return to the original screen, then tap Joy • run approved within 45 seconds. No action will run until that tap.")
+            .setMessage(a.description()+"\n\nReturn with this draft only. On the original screen, explicitly approve it there, then tap Buddy separately. Nothing runs before both taps.")
             .setNegativeButton("Cancel",null)
-            .setPositiveButton("Arm action",(d,w)->{
+            .setPositiveButton("Return for review",(d,w)->{
                 if(JoyControls.instance==null || !Session.fresh() || proposalCapture!=Session.capturedAt)return;
-                JoyControls.instance.arm(a);clearProposal();moveTaskToBack(true);
+                JoyControls c=JoyControls.instance;
+                if(!c.beginReviewReturn(a,proposalCapture)){clearProposal();toast("Review expired. Open the original app and start again.");return;}
+                clearProposal();
+                if(!moveTaskToBack(true)){c.cancelReviewReturn();toast("Could not return. No action armed.");}
             }).show();
     }
     private void clearProposal(){
@@ -1960,6 +1963,7 @@ public final class MainActivity extends Activity {
         localAudioConsent.setEnabled(snap.state()==LocalAudioController.State.SELECTED||snap.consent());updatingAudioConsent=false;
     }
     @Override protected void onDestroy(){
+        if(JoyControls.instance!=null)JoyControls.instance.cancelReviewReturn();
         audioPickerPending=false;pendingAudioUri=null;
         if(localAudio!=null)localAudio.close();
         if(audioReceiverRegistered){unregisterReceiver(audioScreenReceiver);audioReceiverRegistered=false;}

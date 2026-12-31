@@ -13,6 +13,7 @@ public final class PlaybackActivity extends Activity {
     private AudioTrack audio;
     private TextView status;
     private int count;
+    private final String instanceId=java.util.UUID.randomUUID().toString();
     private final Handler handler=new Handler(android.os.Looper.getMainLooper());
     private final Runnable refresh=new Runnable(){public void run(){show();handler.postDelayed(this,250);}};
     private String phase="EMPTY";
@@ -61,7 +62,7 @@ public final class PlaybackActivity extends Activity {
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
         int padding=(int)(12*getResources().getDisplayMetrics().density);box.setPadding(padding,padding,padding,padding);
         TextView title=new TextView(this);title.setText("LOCAL AUDIO TEST FIXTURE • original nonmusical tone");title.setTextSize(18);box.addView(title);
-        status=new TextView(this);status.setTextSize(18);status.setLines(2);box.addView(status);
+        status=new TextView(this);status.setContentDescription("Synthetic playback instance "+instanceId);status.setTextSize(18);status.setLines(2);box.addView(status);
         for(String action:new String[]{"Prepare clip","Play clip","Pause clip","Resume clip","Stop clip"}){
             Button button=new Button(this);button.setText(action);button.setOnClickListener(v->perform(action));box.addView(button);
         }

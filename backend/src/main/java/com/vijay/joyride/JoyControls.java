@@ -13,7 +13,7 @@ import java.util.List;
 public final class JoyControls extends AccessibilityService {
     static JoyControls instance;
     // Instrumentation-only observer. Null in normal app; no production log/state retention.
-    enum LaunchTrace { ACCEPT, REQUEST, NEUTRAL, TARGET_SEEN, VERIFY_OK, VERIFY_FAIL, RESULT_VISUAL, RESULT_EXPIRE, RESET_IDLE, NULL_EVENT_CUTOFF, PROTECTED_EVENT_CUTOFF, ACTIVE_ROOT_CUTOFF, CONTENT_CUTOFF, MOTION_CUTOFF, RECEIPT_CUTOFF, PROTECTED_ENTRY, TTS_SUBMIT, TTS_START, TTS_FINISH, TARGET_BLOCKED, REQUEST_REJECTED, RECEIPT_TIMEOUT, CREDENTIAL_MATCH, CREDENTIAL_SCAN_LIMIT, CREDENTIAL_NO_ROOT }
+    enum LaunchTrace { ACCEPT, REQUEST, NEUTRAL, TARGET_SEEN, VERIFY_OK, VERIFY_FAIL, RESULT_VISUAL, RESULT_EXPIRE, RESET_IDLE, NULL_EVENT_CUTOFF, PROTECTED_EVENT_CUTOFF, ACTIVE_ROOT_CUTOFF, CONTENT_CUTOFF, MOTION_CUTOFF, RECEIPT_CUTOFF, PROTECTED_ENTRY, TTS_SUBMIT, TTS_START, TTS_FINISH, TARGET_BLOCKED, REQUEST_REJECTED, RECEIPT_TIMEOUT, CREDENTIAL_MATCH, CREDENTIAL_SCAN_LIMIT, CREDENTIAL_NO_ROOT, REVIEW_BEGIN, REVIEW_INERT_CUTOFF, REVIEW_TIMEOUT_OR_UNSAFE, REVIEW_PANEL_VISIBLE, REVIEW_PANEL_EVENT_CUTOFF, REVIEW_RETURN_EVENT_CUTOFF, REVIEW_TARGET_REFUSED, REVIEW_APPROVAL_REFUSED, REVIEW_FRESH_ARMED, REVIEW_CANCEL }
     static java.util.function.Consumer<LaunchTrace> launchTraceObserver;
     static java.util.function.Consumer<String> launchWindowPackageObserver;
     private static void trace(LaunchTrace e){if(launchTraceObserver!=null)launchTraceObserver.accept(e);}
@@ -48,6 +48,17 @@ public final class JoyControls extends AccessibilityService {
     // This latch is set from window events before touching any child nodes.
     private boolean protectedWindow=true;
     private long windowSequence;
+    // Separate expiry handler survives neutral cutoff of all executable work.
+    private final Handler reviewHandler=new Handler(Looper.getMainLooper());
+    private ReviewReturnDraft reviewDraft;
+    private LinearLayout reviewPanel;
+    private long reviewPanelDeadline;
+    private final android.content.BroadcastReceiver reviewScreenOff=new android.content.BroadcastReceiver(){
+        @Override public void onReceive(android.content.Context c,Intent i){
+            if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){++windowSequence;enterProtectedWindow();}
+        }
+    };
+    private boolean reviewReceiverRegistered;
     private static final int MAX_PASSWORD_SCAN_NODES=500;
     private final OverlayStateTracker overlayTracker=new OverlayStateTracker();
     private boolean authorizedTaskCompleted;
@@ -93,7 +104,7 @@ public final class JoyControls extends AccessibilityService {
     boolean speechAllowed(){return voiceAllowed()&&!passwordVisible();}
     boolean localAudioWindowAllowed(String expected){return expected!=null&&expected.equals(rootPackage())&&speechAllowed();}
     boolean voiceScreenAllowed(){return voiceAllowed()&&!blocked(rootPackage())&&!passwordVisible();}
-    boolean voiceBusy(){return paused||executing||checkingLaunch||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
+    boolean voiceBusy(){return paused||executing||reviewDraft!=null||checkingLaunch||(whatsapp.active()||instagram.active())||SystemClock.elapsedRealtime()<voiceQuietUntil||!voiceAllowed()||(statusTts!=null&&statusTts.isSpeaking());}
     void voiceStatus(boolean ok,String message){
         voiceQuietUntil=SystemClock.elapsedRealtime()+350;
         authorizedTaskCompleted=ok;
@@ -119,7 +130,7 @@ public final class JoyControls extends AccessibilityService {
     }
     /** Final speech: narrow structured local skills or exact app launch, never arbitrary router. */
     void launchFromTranscript(String cmd){
-        if(!speechAllowed()||paused||checkingLaunch)return;
+        if(!speechAllowed()||paused||reviewDraft!=null||checkingLaunch)return;
         long seqPreview=launchSequence+1;
         BuddyToolRouter.ToolCall call=BuddyToolRouter.classifyCommand(
             cmd,"voice_"+seqPreview,seqPreview,authorizedTaskCompleted);
@@ -382,6 +393,12 @@ public final class JoyControls extends AccessibilityService {
 
     @Override public void onServiceConnected() {
         instance = this;
+        if(!reviewReceiverRegistered){
+            android.content.IntentFilter off=new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF);
+            if(Build.VERSION.SDK_INT>=33)registerReceiver(reviewScreenOff,off,android.content.Context.RECEIVER_NOT_EXPORTED);
+            else registerReceiver(reviewScreenOff,off);
+            reviewReceiverRegistered=true;
+        }
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         protectedWindow=protectedPackage(rootPackage());
         showOverlay();
@@ -399,6 +416,7 @@ public final class JoyControls extends AccessibilityService {
     }
     /** Stop all work and invalidate asynchronous callbacks before any safe-window recovery. */
     void cancelVoiceWork(){
+        cancelReviewReturn();
         cancelActiveVoiceWork(true);
     }
     private void cancelActiveVoiceWork(boolean cancelScheduled){
@@ -444,13 +462,14 @@ public final class JoyControls extends AccessibilityService {
             }
             if(BuddyListenService.instance!=null)BuddyListenService.instance.onWindowChanged();
             if(safe&&launchReceipt!=null)observeVoiceLaunch(launchReceipt);
+            if(safe&&reviewDraft!=null&&reviewPanel==null&&reviewDraft.pkg.equals(active))showInPlaceReview(reviewDraft);
         }else if(retries>0){
             // A state event can precede the root switch. Stay closed while waiting.
             handler.postDelayed(()->confirmSafeWindow(eventPackage,sequence,retries-1),100);
         }
     }
     void suspendForPayment(){
-        paused=true;stopStatusSpeech();whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();removeOverlay();
+        cancelReviewReturn();paused=true;stopStatusSpeech();whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();removeOverlay();
         // Android requires an explicit user re-enable after a payment handoff.
         disableSelf();
     }
@@ -461,7 +480,7 @@ public final class JoyControls extends AccessibilityService {
         overlay.setFloating(true);
         overlay.setClickable(true);
         overlay.setOnClickListener(v -> {
-            if(executing||!voiceAllowed())return;
+            if(executing||!voiceAllowed()||reviewDraft!=null)return;
             if (Session.pending != null) executeApproved(); else {
                 String pkg=rootPackage();
                 if(pkg.equals(getPackageName())) { openBuddyVoice(); }
@@ -469,7 +488,7 @@ public final class JoyControls extends AccessibilityService {
             }
         });
         overlay.setOnLongClickListener(v -> {
-            Session.clearAction(); Session.clearCapture(); whatsapp.cancel();instagram.cancel(); paused = true; stopStatusSpeech(); stopService(new Intent(this,BuddyListenService.class)); cancelTravel(); removeOverlay();
+            cancelReviewReturn();Session.clearAction(); Session.clearCapture(); whatsapp.cancel();instagram.cancel(); paused = true; stopStatusSpeech(); stopService(new Intent(this,BuddyListenService.class)); cancelTravel(); removeOverlay();
             toast("Buddy paused. Open Buddy to show the icon again.");
             return true;
         });
@@ -671,6 +690,111 @@ public final class JoyControls extends AccessibilityService {
         }
     }
     private void toast(String s) { Toast.makeText(this,s,Toast.LENGTH_SHORT).show(); }
+    /** First review confirms only the text to carry back, never arms a grant. */
+    boolean beginReviewReturn(Session.Action action,long captureStamp){
+        if(action==null||receiptDeviceUnsafe()||!getPackageName().equals(rootPackage())||
+            !speechAllowed()||!Session.fresh()||Session.capturedAt!=captureStamp||
+            !action.pkg.equals(Session.packageName)||blocked(action.pkg)||
+            AppSafety.financial("",action.target)||AppSafety.sensitiveText(action.target)||
+            AppSafety.sensitiveText(action.value)||PrivacyPolicy.credentials(action.target)||PrivacyPolicy.credentials(action.value)||
+            action.target.length()>150||action.value.length()>500||
+            !java.util.Set.of("click","type","scroll_up","scroll_down","home","back").contains(action.kind)||
+            (action.kind.equals("click")&&PrivacyPolicy.genericShareControl(action.target)))return false;
+        cancelVoiceWork();
+        ReviewReturnDraft draft=new ReviewReturnDraft(getPackageName(),action.pkg,action.kind,action.target,action.value,SystemClock.elapsedRealtime());
+        reviewDraft=draft;trace(LaunchTrace.REVIEW_BEGIN);
+        if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
+        reviewHandler.post(()->watchReview(draft));
+        return true;
+    }
+    void cancelReviewReturn(){
+        if(reviewDraft!=null)trace(LaunchTrace.REVIEW_CANCEL);
+        reviewDraft=null;reviewHandler.removeCallbacksAndMessages(null);reviewPanelDeadline=0;
+        LinearLayout old=reviewPanel;reviewPanel=null;
+        if(old!=null&&wm!=null)try{wm.removeViewImmediate(old);}catch(RuntimeException ignored){}
+    }
+    /** Strict cutoff of all executable work; only inert text may remain during an expected handoff. */
+    private void suspendReviewReturn(ReviewReturnDraft draft){
+        if(reviewDraft!=draft||reviewPanel!=null){enterProtectedWindow();return;}
+        if(!protectedWindow){
+            trace(LaunchTrace.REVIEW_INERT_CUTOFF);
+            protectedWindow=true;hideOverlayImmediate();
+            cancelActiveVoiceWork(true);
+            if(BuddyListenService.instance!=null)BuddyListenService.instance.cutoffForProtectedWindow();
+        }
+    }
+    private void watchReview(ReviewReturnDraft draft){
+        if(reviewDraft!=draft)return;
+        long now=SystemClock.elapsedRealtime();
+        String active=rootPackage();
+        if(receiptDeviceUnsafe()||now>=(reviewPanel==null?draft.deadline:reviewPanelDeadline)||
+            (!active.isEmpty()&&(!active.equals(draft.pkg)&&!active.equals(draft.source)||protectedPackage(active)))||
+            (reviewPanel!=null&&!draft.pkg.equals(active))){trace(LaunchTrace.REVIEW_TIMEOUT_OR_UNSAFE);enterProtectedWindow();return;}
+        if(active.isEmpty()){suspendReviewReturn(draft);}
+        else{
+            AccessibilityNodeInfo root=getRootInActiveWindow();
+            if(root==null||root.getPackageName()==null){if(reviewPanel==null)suspendReviewReturn(draft);else enterProtectedWindow();}
+            else if(!active.contentEquals(root.getPackageName())||passwordVisible(root)){enterProtectedWindow();return;}
+            else if(reviewPanel==null&&draft.canShow(active,false,now))confirmSafeWindow(active,windowSequence,0);
+        }
+        if(reviewDraft==draft)reviewHandler.postDelayed(()->watchReview(draft),100);
+    }
+    private boolean safeReviewTarget(ReviewReturnDraft draft){
+        if(reviewDraft!=draft||receiptDeviceUnsafe()||!draft.pkg.equals(rootPackage())||!voiceScreenAllowed())return false;
+        return draft.pkg.equals(rootPackage());
+    }
+    private Session.Action reviewAction(ReviewReturnDraft draft){
+        return new Session.Action(draft.kind,draft.target,draft.value,draft.pkg);
+    }
+    private boolean uniqueReviewTarget(ReviewReturnDraft draft){
+        if(!safeReviewTarget(draft))return false;
+        if(draft.kind.equals("home")||draft.kind.equals("back"))return true;
+        AccessibilityNodeInfo target=findTarget(reviewAction(draft));
+        if(target==null||target.getPackageName()==null||!draft.pkg.contentEquals(target.getPackageName()))return false;
+        android.graphics.Rect bounds=new android.graphics.Rect();target.getBoundsInScreen(bounds);
+        return !bounds.isEmpty()&&safeReviewTarget(draft);
+    }
+    private void showInPlaceReview(ReviewReturnDraft draft){
+        if(reviewDraft!=draft||reviewPanel!=null||!draft.canShow(rootPackage(),receiptDeviceUnsafe(),SystemClock.elapsedRealtime()))return;
+        if(!uniqueReviewTarget(draft)){trace(LaunchTrace.REVIEW_TARGET_REFUSED);enterProtectedWindow();return;}
+        LinearLayout panel=new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);panel.setPadding(dp(12),dp(8),dp(12),dp(8));
+        panel.setBackgroundColor(android.graphics.Color.rgb(24,44,55));
+        TextView title=new TextView(this);title.setTextColor(android.graphics.Color.WHITE);title.setTextSize(16);
+        title.setText("Buddy • Review on original app\n"+reviewAction(draft).description());
+        panel.addView(title);
+        Button approveHere=new Button(this);approveHere.setAllCaps(false);approveHere.setText("Approve here (no action yet)");
+        panel.addView(approveHere);
+        Button cancelHere=new Button(this);cancelHere.setAllCaps(false);cancelHere.setText("Cancel review");
+        panel.addView(cancelHere);
+        approveHere.setOnClickListener(v->approveInPlace(draft));
+        cancelHere.setOnClickListener(v->{if(reviewDraft==draft){cancelReviewReturn();BuddyTaskStatus.set(BuddyTaskStatus.Phase.IDLE,0,0);updateOverlay();}});
+        WindowManager.LayoutParams params=new WindowManager.LayoutParams(
+            Math.min(dp(320),wm.getCurrentWindowMetrics().getBounds().width()),WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT);
+        params.gravity=Gravity.TOP|Gravity.CENTER_HORIZONTAL;params.y=dp(24);params.setTitle("Buddy in-place review");
+        reviewPanel=panel;reviewPanelDeadline=SystemClock.elapsedRealtime()+ReviewReturnDraft.REVIEW_MS;
+        try{wm.addView(panel,params);}catch(RuntimeException e){enterProtectedWindow();return;}
+        trace(LaunchTrace.REVIEW_PANEL_VISIBLE);BuddyTaskStatus.set(BuddyTaskStatus.Phase.REVIEW,0,1);
+    }
+    private void approveInPlace(ReviewReturnDraft draft){
+        if(reviewDraft!=draft)return;
+        if(reviewPanel==null||SystemClock.elapsedRealtime()>=reviewPanelDeadline||!uniqueReviewTarget(draft)){
+            trace(LaunchTrace.REVIEW_APPROVAL_REFUSED);enterProtectedWindow();return;
+        }
+        Session.Action action=reviewAction(draft);
+        // Consume identity before removing panel. No callback can recreate draft or grant.
+        cancelReviewReturn();
+        if(receiptDeviceUnsafe()||!action.pkg.equals(rootPackage())||!voiceScreenAllowed()||overlay==null||!overlay.isShown()){trace(LaunchTrace.REVIEW_APPROVAL_REFUSED);enterProtectedWindow();return;}
+        // Fresh capture and grant exist only after a real approval in the original app.
+        Session.clearCapture();Session.clearAction();Session.packageName=action.pkg;Session.capturedAt=SystemClock.elapsedRealtime();
+        Session.pending=action;Session.expiresAt=Session.capturedAt+45000;trace(LaunchTrace.REVIEW_FRESH_ARMED);
+        final long stamp=Session.capturedAt;
+        updateOverlay();
+        handler.postDelayed(()->{if(Session.capturedAt==stamp&&Session.pending==action){Session.clearAction();Session.clearCapture();updateOverlay();}},45000);
+    }
     void arm(Session.Action action) {
         Session.pending = action; Session.expiresAt = SystemClock.elapsedRealtime()+45000;
         showOverlay(); updateOverlay();
@@ -750,6 +874,8 @@ public final class JoyControls extends AccessibilityService {
     private AccessibilityNodeInfo findTarget(Session.Action a){
         if(!voiceScreenAllowed()||!a.pkg.equals(rootPackage()))return null;
         AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null||root.getPackageName()==null||!a.pkg.contentEquals(root.getPackageName())||
+            protectedPackage(a.pkg)||passwordVisible(root)||!a.pkg.equals(rootPackage()))return null;
         List<AccessibilityNodeInfo> all=nodes(root);
         if(a.kind.equals("type")){
             AccessibilityNodeInfo n=root==null?null:root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -778,7 +904,7 @@ public final class JoyControls extends AccessibilityService {
         return matches.size()==1?matches.get(0):null;
     }
     private boolean stillAllowed(Session.Action a,long deadline){
-        return a!=null&&!(a.kind.equals("click")&&PrivacyPolicy.genericShareControl(a.target))&&!AppSafety.financial("",a.target)&&!AppSafety.sensitiveText(a.target)&&!AppSafety.sensitiveText(a.value)&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
+        return a!=null&&!(a.kind.equals("click")&&PrivacyPolicy.genericShareControl(a.target))&&!AppSafety.financial("",a.target)&&!AppSafety.sensitiveText(a.target)&&!AppSafety.sensitiveText(a.value)&&SystemClock.elapsedRealtime()<=deadline&&Session.fresh()&&a.pkg.equals(Session.packageName)&&a.pkg.equals(rootPackage())&&!blocked(a.pkg)&&!passwordVisible();
     }
     private void finishAction(boolean ok,String message){
         BuddyTaskStatus.set(ok?BuddyTaskStatus.Phase.UI_ACTION_ACCEPTED:BuddyTaskStatus.Phase.FAILED,ok?1:0,1);
@@ -907,6 +1033,39 @@ public final class JoyControls extends AccessibilityService {
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         int type=e.getEventType();
+        ReviewReturnDraft draft=reviewDraft;
+        if(draft!=null&&(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED||type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)){
+            String event=e.getPackageName()==null?null:e.getPackageName().toString();
+            String active=rootPackage();
+            boolean unsafe=receiptDeviceUnsafe()||event==null||protectedPackage(event)||
+                (!active.isEmpty()&&protectedPackage(active));
+            if(reviewPanel!=null){
+                // Own nonfocusable review panel may emit content events; only those with
+                // exact safe active target survive. A source window-state event is ambiguous
+                // (could be real foreground switch), so discard rather than guess.
+                if(unsafe||!draft.pkg.equals(active)||(!draft.pkg.equals(event)&&!draft.source.equals(event))||
+                    (type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED&&!draft.pkg.equals(event))||!safeReviewTarget(draft)){
+                    trace(LaunchTrace.REVIEW_PANEL_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;
+                }
+            }else if(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){
+                ReviewReturnDraft.Decision decision=draft.onState(event,active,unsafe,SystemClock.elapsedRealtime());
+                if(decision==ReviewReturnDraft.Decision.CANCEL){trace(LaunchTrace.REVIEW_RETURN_EVENT_CUTOFF);++windowSequence;enterProtectedWindow();return;}
+                if(active.isEmpty()){long seq=++windowSequence;suspendReviewReturn(draft);confirmSafeWindow(event,seq,50);return;}
+                // Continue through the original state/credential checks below.
+            }else if(unsafe||(!draft.source.equals(event)&&!draft.pkg.equals(event))||
+                (!active.isEmpty()&&!draft.source.equals(active)&&!draft.pkg.equals(active))){
+                ++windowSequence;enterProtectedWindow();return;
+            }else if(active.isEmpty()){
+                suspendReviewReturn(draft);return;
+            }
+        }
+        // Once armed, a real changed foreground must invalidate the authorization.
+        if(Session.pending!=null&&type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED){
+            String active=rootPackage();
+            if(!active.equals(Session.pending.pkg)){
+                Session.clearAction();Session.clearCapture();updateOverlay();
+            }
+        }
         if(type==AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED){
             AppLauncher.Entry pending=launchReceipt;
             if(pending!=null){
@@ -966,7 +1125,7 @@ public final class JoyControls extends AccessibilityService {
     }
     @Override public void onInterrupt() { ++windowSequence;enterProtectedWindow(); }
     @Override public void onDestroy() {
-        whatsapp.cancel();instagram.cancel();handler.removeCallbacksAndMessages(null); cancelTravel(); removeOverlay(); Session.clearCapture(); Session.clearAction();
+        cancelReviewReturn();if(reviewReceiverRegistered){unregisterReceiver(reviewScreenOff);reviewReceiverRegistered=false;}whatsapp.cancel();instagram.cancel();handler.removeCallbacksAndMessages(null); cancelTravel(); removeOverlay(); Session.clearCapture(); Session.clearAction();
         if(statusTts!=null){statusTts.stop();statusTts.shutdown();statusTts=null;}
         if (instance==this) {instance=null;stopService(new Intent(this,BuddyListenService.class));}
         super.onDestroy();

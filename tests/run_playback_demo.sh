@@ -12,13 +12,13 @@ adb shell am force-stop org.buddy.fixture.playback
 log="playback-demo-api${api}.txt"
 if [ "$api" = 31 ]; then
   adb shell am instrument -w -r -e playbackDemo true com.vijay.joyride.beta.test/com.vijay.joyride.LaunchRegression | tee "$log"
-  if ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 32 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log"; then
+  if ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 40 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log"; then
     adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity|mTopResumedActivity)' | head -5 > playback-demo-api31-failure-activity.txt || true
     adb exec-out screencap -p > playback-demo-api31-failure-screen.png
     adb logcat -b crash -d -t 80 > playback-demo-api31-failure-crash.txt
   fi
   adb shell am force-stop org.buddy.fixture.playback
-  grep -Fx 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 32 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log"
+  grep -Fx 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 40 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log"
   ! grep -F 'PLAYBACK DEMO FAILED:' "$log"
   { echo "Post-playback runtime errors API $api"; adb logcat -d -s AndroidRuntime:E; } > "playback-runtime-api${api}.txt"
   ! grep -F 'FATAL EXCEPTION' "playback-runtime-api${api}.txt"
@@ -37,7 +37,7 @@ set +e
 adb shell am instrument -w -r -e playbackDemo true com.vijay.joyride.beta.test/com.vijay.joyride.LaunchRegression | tee "$log"
 inst=${PIPESTATUS[0]}
 elapsed=$(( $(date +%s)-started ))
-if [ "$inst" -ne 0 ] || ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 32 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log"; then
+if [ "$inst" -ne 0 ] || ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 40 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log"; then
   adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity|mTopResumedActivity)' | head -5 > "${prefix}-failure-activity.txt"
   adb exec-out screencap -p > "${prefix}-failure-screen.png"
   adb logcat -b crash -d -t 80 > "${prefix}-failure-crash.txt"
@@ -48,7 +48,7 @@ adb shell input keyevent KEYCODE_HOME
 wait "$rec"
 record=$?
 set -e
-if [ "$elapsed" -ge 175 ] || [ "$inst" -ne 0 ] || [ "$record" -ne 0 ] || ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 32 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log" || grep -Fq 'PLAYBACK DEMO FAILED:' "$log"; then
+if [ "$elapsed" -ge 175 ] || [ "$inst" -ne 0 ] || [ "$record" -ne 0 ] || ! grep -Fxq 'INSTRUMENTATION_RESULT: stream=PLAYBACK DEMO PASSED: 40 (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)' "$log" || grep -Fq 'PLAYBACK DEMO FAILED:' "$log"; then
   echo 'PLAYBACK DEMO FAILED: no verified recording delivered' | tee "${prefix}-status.txt"
   adb shell rm -f "$remote"
   exit 1

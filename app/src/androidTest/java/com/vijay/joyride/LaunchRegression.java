@@ -692,6 +692,50 @@ public final class LaunchRegression extends Instrumentation {
         String s=engineStatus();int i=s.lastIndexOf(" | frames ");
         return i<0?-1:Long.parseLong(s.substring(i+10));
     }
+    private String playbackInstance(){
+        AccessibilityNodeInfo root=JoyControls.instance.getRootInActiveWindow();
+        if(root==null)return "";
+        for(AccessibilityNodeInfo node:root.findAccessibilityNodeInfosByText("Engine")){
+            String desc=String.valueOf(node.getContentDescription());
+            if(desc.startsWith("Synthetic playback instance "))return desc;
+        }
+        return "";
+    }
+    private android.widget.LinearLayout inPlacePanel()throws Exception{
+        Field field=JoyControls.class.getDeclaredField("reviewPanel");field.setAccessible(true);
+        return (android.widget.LinearLayout)field.get(JoyControls.instance);
+    }
+    private View inPlaceButton(String label)throws Exception{
+        android.widget.LinearLayout panel=inPlacePanel();
+        if(panel==null||!panel.isShown())return null;
+        for(int i=0;i<panel.getChildCount();i++){
+            View child=panel.getChildAt(i);
+            if(child instanceof android.widget.Button button&&label.contentEquals(button.getText())&&button.isShown()&&button.isEnabled())return button;
+        }
+        return null;
+    }
+    private void tapInPlaceButton(String label)throws Exception{
+        final int[] center=main(()->{
+            View button=inPlaceButton(label);
+            if(button==null)throw new AssertionError("Visible in-place button missing: "+label);
+            android.graphics.Rect b=new android.graphics.Rect();
+            if(!button.getGlobalVisibleRect(b)||b.isEmpty())throw new AssertionError("Button not visible");
+            int[] location=new int[2];button.getLocationOnScreen(location);
+            return new int[]{location[0]+button.getWidth()/2,location[1]+button.getHeight()/2};
+        });
+        shell("input tap "+center[0]+" "+center[1]);
+    }
+    private void beginPlaybackReview(Activity activity,String label)throws Exception{
+        tapCursor();clickText("Listen");
+        waitFor("manual speech engine ready",()->fake.active&&activity.hasWindowFocus());
+        inject("click: "+label);
+        waitFor("actual one-action review",()->BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.REVIEW);
+    }
+    private void returnPlaybackReview(String pkg)throws Exception{
+        clickVisibleReview("Approve one action and return to app");
+        clickText("Return for review");
+        waitFor("actual review visible on original app; no grant",()->pkg.equals(foreground())&&inPlaceButton("Approve here (no action yet)")!=null&&Session.pending==null&&!Session.fresh());
+    }
     private void runPlaybackDemo(){
         Bundle result=new Bundle();
         final String pkg="org.buddy.fixture.playback";
@@ -717,6 +761,24 @@ public final class LaunchRegression extends Instrumentation {
             check("no external AI key configured",main(()->((EditText)keyField.get(activity)).getText().length()==0));
             shell("am start -W -n "+pkg+"/org.buddy.fixture.PlaybackActivity");
             waitFor("local test audio fixture foreground",()->pkg.equals(foreground())&&visible()&&engineStatus().startsWith("Engine EMPTY | accepted 0"));
+            final String playbackInstance=main(this::playbackInstance);
+            if(playbackInstance.isEmpty())throw new AssertionError("Fixture instance identity missing");
+            // Negative-path reviews are real UI interactions. No fixture operation may execute.
+            beginPlaybackReview(activity,"Prepare clip");returnPlaybackReview(pkg);
+            tapInPlaceButton("Cancel review");
+            waitFor("cancel removed review",()->inPlacePanel()==null&&Session.pending==null&&!Session.fresh());
+            check("explicit cancel left engine unchanged",main(()->engineStatus().startsWith("Engine EMPTY | accepted 0")&&playbackInstance.equals(playbackInstance())));
+            for(String interrupt:new String[]{BANK,EXTRA}){
+                beginPlaybackReview(activity,"Prepare clip");returnPlaybackReview(pkg);
+                final View staleApprove=main(()->inPlaceButton("Approve here (no action yet)"));
+                openFixture(interrupt);
+                waitFor("protected/unrelated transition removed review",()->inPlacePanel()==null&&Session.pending==null&&!Session.fresh());
+                // A stale detached button callback must not re-create any permission.
+                main(()->{staleApprove.performClick();return null;});
+                shell("am start -W --activity-reorder-to-front -n "+pkg+"/org.buddy.fixture.PlaybackActivity");
+                waitFor("original fixture safe again",()->pkg.equals(foreground())&&visible());
+                check("interrupted review has no replay on original fixture "+interrupt,main(()->inPlacePanel()==null&&Session.pending==null&&!Session.fresh()&&engineStatus().startsWith("Engine EMPTY | accepted 0")&&playbackInstance.equals(playbackInstance())));
+            }
             String[] labels={"Prepare clip","Play clip","Pause clip","Resume clip","Stop clip"};
             String[] states={"READY","PLAYING","PAUSED","RESUMED","STOPPED"};
             int[] androidStates={1,3,2,3,1};
@@ -725,16 +787,13 @@ public final class LaunchRegression extends Instrumentation {
                 final String prefix="Engine "+state+" | accepted "+ordinal+" | state "+androidStates[step]+" | frames ";
                 android.graphics.Rect target=main(()->fixtureBounds(label));
                 if(target==null||target.isEmpty())throw new AssertionError("Fixture control not visible: "+label);
-                tapCursor(); // real overlay capture, not direct command injection into the action router
-                clickText("Listen"); // actual explicit online speech consent UI; recognizer is synthetic
-                waitFor("manual speech engine ready",()->fake.active&&activity.hasWindowFocus());
-                inject("click: "+label);
-                waitFor("actual one-action review",()->BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.REVIEW);
+                beginPlaybackReview(activity,label); // real UI capture and injected final, never direct action injection
                 check(label+" proposal did not execute",main(()->!pkg.equals(foreground())&&Session.pending==null));
                 main(()->{transitions.clear();record.accept("review start label="+label+" capture="+Session.fresh());return null;});
-                clickVisibleReview("Approve one action and return to app");
-                clickText("Arm action");
-                waitFor("returned to exact fixture with one pending action",()->pkg.equals(foreground())&&Session.pending!=null&&Session.pending.target.equals(label));
+                returnPlaybackReview(pkg);
+                check(label+" returned inert, actual in-place approval visible, engine unchanged",main(()->Session.pending==null&&!Session.fresh()&&engineStatus().contains(" | accepted "+(ordinal-1)+" | ")));
+                tapInPlaceButton("Approve here (no action yet)");
+                waitFor("fresh explicit approval in exact fixture with one pending action",()->pkg.equals(foreground())&&Session.pending!=null&&Session.pending.target.equals(label)&&Session.fresh()&&inPlacePanel()==null);
                 check(label+" fixture count unchanged before final cursor tap",main(()->engineStatus().contains(" | accepted "+(ordinal-1)+" | ")));
                 final int[] origin=main(this::cursorCenter);
                 long tapAt=SystemClock.elapsedRealtime();
@@ -759,7 +818,7 @@ public final class LaunchRegression extends Instrumentation {
                 Thread.sleep(450);
             }
             Thread.sleep(1000);
-            check("five independent accepted operations, audio stopped, no listener or replay",main(()->engineStatus().startsWith("Engine STOPPED | accepted 5 | state 1")&&Session.pending==null&&!fake.active&&BuddyListenService.instance==null));
+            check("five independent accepted operations, audio stopped, no listener or replay",main(()->engineStatus().startsWith("Engine STOPPED | accepted 5 | state 1")&&playbackInstance.equals(playbackInstance())&&Session.pending==null&&!fake.active&&BuddyListenService.instance==null));
             result.putString("stream","PLAYBACK DEMO PASSED: "+passed+" (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)\n");finish(-1,result);
         }catch(Throwable t){
             try{
