@@ -7,8 +7,8 @@ android {
         testApplicationId 'com.vijay.joyride.beta.test'
         minSdk 30
         targetSdk 35
-        versionCode (project.findProperty('buddyBetaSeed') == 'true' ? 26 : 27)
-        versionName (project.findProperty('buddyBetaSeed') == 'true' ? '21.2.0-beta-upgrade-seed' : '21.2.1-stable-beta')
+        versionCode 28
+        versionName '22.0-beta'
         testInstrumentationRunner 'com.vijay.joyride.LaunchRegression'
     }
     sourceSets {

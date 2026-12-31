@@ -28,11 +28,37 @@ public final class MainActivity extends Activity {
     private SpeechModelRecovery speechModelRecovery;
     private boolean voiceActive, externalVoice;
     private long voiceSequence;
-    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44;
+    private static final int AUDIO_PERMISSION=43, PHOTO_PICK=44, CODE_EXPORT=48, VIDEO_EXPORT_PICK=49, VIDEO_EXPORT_SAVE=50;
     private android.content.SharedPreferences lessons;
     private Session.Action proposal;
     private long proposalCapture;
     private String lastReply="";
+    private CodeExport.Plan pendingExport;
+    private static final class MediaJob {
+        final android.net.Uri inputUri;
+        final String inputDisplayName;
+        final boolean inputNameKnown;
+        final long durationMs;
+        final MediaTrimSpec spec;
+        final java.io.File stagedFile;
+        final long stagedBytes;
+        final String stagedSha256;
+        final boolean stageVerified;
+        MediaJob(android.net.Uri inputUri,String inputDisplayName,boolean inputNameKnown,long durationMs,MediaTrimSpec spec,java.io.File stagedFile,long stagedBytes,String stagedSha256,boolean stageVerified){
+            this.inputUri=inputUri;this.inputDisplayName=inputDisplayName;this.inputNameKnown=inputNameKnown;
+            this.durationMs=durationMs;this.spec=spec;this.stagedFile=stagedFile;
+            this.stagedBytes=stagedBytes;this.stagedSha256=stagedSha256;this.stageVerified=stageVerified;
+        }
+    }
+    private static final class RetainedState {
+        final CodeExport.Plan codePlan;
+        final MediaJob mediaJob;
+        RetainedState(CodeExport.Plan codePlan,MediaJob mediaJob){this.codePlan=codePlan;this.mediaJob=mediaJob;}
+    }
+    private MediaJob pendingMedia;
+    private boolean mediaBusy;
+    private java.util.concurrent.atomic.AtomicBoolean mediaCancelled;
+    private Button videoExportButton, cancelVideoButton;
     private TextToSpeech tts;
     private boolean ttsReady, busy;
     private BuddyFaceView avatar;
@@ -40,11 +66,25 @@ public final class MainActivity extends Activity {
     private long faceStamp;
     private int previewMood;
     private final ExecutorService network=Executors.newSingleThreadExecutor();
+    private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
+
+    @Override public Object onRetainNonConfigurationInstance(){
+        // Only retain staged/awaiting-save work; active worker threads are cancelled on destroy.
+        return new RetainedState(pendingExport,mediaBusy?null:pendingMedia);
+    }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         if(!WelcomeActivity.completed(this)){startActivity(new Intent(this,WelcomeActivity.class));finish();return;}
+        Object retained=getLastNonConfigurationInstance();
+        if(retained instanceof RetainedState){
+            RetainedState rs=(RetainedState)retained;
+            pendingExport=rs.codePlan;
+            pendingMedia=rs.mediaJob;
+        }else{
+            purgeStagedVideos();
+        }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         lessons=getSharedPreferences("buddy_lessons",MODE_PRIVATE);
         ScrollView scroll=new ScrollView(this);
@@ -69,6 +109,11 @@ public final class MainActivity extends Activity {
         button(main,"🎙 Speak to Buddy",this::listen);
         send=button(main,"Send",this::confirmSend);
         button(main,"Prompt Studio • coding & content",this::showPromptStudio);
+        button(main,"Export code file (review & verify)",this::showCodeExportDialog);
+        videoExportButton=button(main,"Trim & mute video (MP4 • beta)",this::showVideoTrimPicker);
+        cancelVideoButton=button(main,"Cancel video export",this::cancelVideoExport);
+        cancelVideoButton.setVisibility(View.GONE);
+        button(main,"Local notes (opt-in)",this::showLocalNotesDialog);
         output=label(main,"",16,INK);output.setTextIsSelectable(true);
         taskDashboard=label(main,"",14,0xffe1f7f4);
         taskDashboard.setPadding(dp(14),dp(10),dp(14),dp(10));taskDashboard.setMaxLines(7);
@@ -378,6 +423,34 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onActivityResult(int r,int result,Intent data){
         super.onActivityResult(r,result,data);
+        if(r==CODE_EXPORT){
+            CodeExport.Plan plan=pendingExport;pendingExport=null;
+            if(locked()){toast("Unlock your phone before exporting. No file written.");return;}
+            if(plan==null){toast("Export session cleared. Reopen Export code file to save.");return;}
+            if(result!=RESULT_OK||data==null||data.getData()==null){toast("Export cancelled. No file written.");return;}
+            saveAndVerifyExport(plan,data.getData());return;
+        }
+        if(r==VIDEO_EXPORT_PICK){
+            if(locked()){toast("Unlock your phone before selecting a video.");return;}
+            if(result!=RESULT_OK||data==null||data.getData()==null){toast("Video selection cancelled. Nothing changed.");return;}
+            inspectPickedVideo(data.getData());return;
+        }
+        if(r==VIDEO_EXPORT_SAVE){
+            MediaJob job=pendingMedia;pendingMedia=null;
+            if(locked()){cleanupMediaJob(job);toast("Unlock your phone before saving. Nothing written.");return;}
+            if(job==null||!job.stageVerified||job.stagedFile==null||!job.stagedFile.isFile()){
+                cleanupMediaJob(job);
+                toast("Video export session cleared. Select video and trim again.");
+                return;
+            }
+            if(result!=RESULT_OK||data==null||data.getData()==null){
+                cleanupMediaJob(job);
+                output.setText("Video export cancelled. No output file saved.");
+                toast("Video export cancelled.");
+                return;
+            }
+            copyAndVerifyVideoExport(job,data.getData());return;
+        }
         if(r==PHOTO_PICK&&result==RESULT_OK&&data!=null&&data.getData()!=null){sharePickedPhoto(data.getData());return;}
         if(r==VOICE){externalVoice=false;voiceActive=false;if(result==RESULT_OK&&data!=null)acceptVoice(data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS));else output.setText("Voice cancelled. Tap microphone to retry.");}
     }
@@ -596,6 +669,368 @@ public final class MainActivity extends Activity {
                 }catch(IllegalArgumentException e){toast(e.getMessage());}
             }).setNegativeButton("Cancel",null).show();
     }
+    private void showCodeExportDialog(){
+        if(busy||locked())return;
+        final boolean usingSample=lastReply==null||lastReply.trim().isEmpty();
+        final String initialName=usingSample?"ohm_law_example.py":"snippet.py";
+        final String initialSource=usingSample?CodeExport.sampleOhmLawPython():lastReply;
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);box.setPadding(dp(20),dp(12),dp(20),dp(12));scroll.addView(box);
+        label(box,usingSample?"Built-in Python example • not AI-generated. Review before exporting.":"Review exact filename and source before saving. Buddy does not run code or write anywhere until you choose a file.",13,MUTED);
+        EditText fileName=field(box,"Filename (e.g. app.py, Main.java, script.js)",InputType.TYPE_CLASS_TEXT);
+        fileName.setSingleLine(true);fileName.setText(initialName);
+        EditText code=field(box,"Source code",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        code.setMinLines(6);code.setText(initialSource);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Export code file")
+            .setView(scroll).setNegativeButton("Cancel",null).setPositiveButton("Choose file & save",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(busy||locked()){dialog.dismiss();return;}
+            try{
+                CodeExport.Plan plan=CodeExport.prepare(fileName.getText().toString(),code.getText().toString());
+                pendingExport=plan;
+                Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(plan.mimeType())
+                    .putExtra(Intent.EXTRA_TITLE,plan.fileName());
+                dialog.dismiss();
+                startActivityForResult(create,CODE_EXPORT);
+            }catch(IllegalArgumentException e){
+                fileName.setError(e.getMessage());toast(e.getMessage());
+            }catch(ActivityNotFoundException|SecurityException e){
+                pendingExport=null;toast("No document picker available. Nothing written.");
+            }
+        }));
+        dialog.show();
+    }
+    private String resolveDisplayName(android.net.Uri uri){
+        try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null&&c.moveToFirst()){
+                String actual=c.getString(0);
+                if(actual!=null&&!actual.trim().isEmpty())return actual.trim();
+            }
+        }catch(RuntimeException ignored){}
+        return null;
+    }
+    private void saveAndVerifyExport(CodeExport.Plan plan,android.net.Uri uri){
+        output.setText("Saving and independently verifying "+plan.fileName()+"…");
+        io.submit(()->{
+            CodeExport.Verification verification;
+            try{
+                if(locked())throw new java.io.IOException("Device locked before write.");
+                java.io.OutputStream out=getContentResolver().openOutputStream(uri,"wt");
+                if(out==null)throw new java.io.IOException("Document provider refused write stream.");
+                try(java.io.OutputStream stream=out){
+                    stream.write(plan.copyBytes());
+                    stream.flush();
+                }
+                String actualName=resolveDisplayName(uri);
+                java.io.InputStream readBack=getContentResolver().openInputStream(uri);
+                verification=CodeExport.verifyStream(plan,readBack,actualName);
+            }catch(Exception e){
+                verification=new CodeExport.Verification(false,null,false,0,"","Write failed: "+e.getMessage());
+            }
+            final CodeExport.Verification result=verification;
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                String shownName=result.displayNameKnown()?result.displayName():"unknown (provider did not report name)";
+                if(result.ok()){
+                    String shortSha=result.sha256().substring(0,Math.min(12,result.sha256().length()));
+                    output.setText("Saved & verified: "+shownName+" ("+plan.language()+", "+result.byteCount()+" bytes, sha256:"+shortSha+"…)");
+                    toast("Export verified by read-back.");
+                }else{
+                    output.setText("Export NOT verified ("+shownName+"): "+result.reason());
+                    toast("Export verification failed.");
+                }
+            });
+        });
+    }
+    private java.io.File videoStagingDir(){
+        java.io.File dir=new java.io.File(getCacheDir(),"video-export");
+        if(!dir.exists())dir.mkdirs();
+        return dir;
+    }
+    private void purgeStagedVideos(){
+        java.io.File dir=new java.io.File(getCacheDir(),"video-export");
+        java.io.File[] files=dir.listFiles();
+        if(files==null)return;
+        for(java.io.File f:files){
+            if(f.isFile()&&f.getName().startsWith("buddy-trim-")&&f.getName().endsWith(".mp4"))f.delete();
+        }
+    }
+    private void cleanupMediaJob(MediaJob job){
+        if(job!=null&&job.stagedFile!=null&&job.stagedFile.exists())job.stagedFile.delete();
+    }
+    private void setMediaBusy(boolean active){
+        mediaBusy=active;
+        if(videoExportButton!=null)videoExportButton.setEnabled(!active);
+        if(cancelVideoButton!=null)cancelVideoButton.setVisibility(active?View.VISIBLE:View.GONE);
+    }
+    private void cancelVideoExport(){
+        if(mediaCancelled!=null)mediaCancelled.set(true);
+        cleanupMediaJob(pendingMedia);
+        pendingMedia=null;
+        output.setText("Video export cancelled. Cleaning up staging file…");
+        toast("Cancelling video export…");
+    }
+    private void showVideoTrimPicker(){
+        if(mediaBusy||busy||locked()){if(mediaBusy)toast("A video export is already running.");return;}
+        cleanupMediaJob(pendingMedia);pendingMedia=null;
+        Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("video/*");
+        try{startActivityForResult(pick,VIDEO_EXPORT_PICK);}
+        catch(ActivityNotFoundException|SecurityException e){toast("No video document picker available.");}
+    }
+    private void inspectPickedVideo(android.net.Uri inputUri){
+        output.setText("Inspecting selected video…");
+        io.submit(()->{
+            String actualName=resolveDisplayName(inputUri);
+            boolean nameKnown=MediaExportHelper.isDisplayNameKnown(actualName);
+            long durationMs=MediaTrimEngine.probeDurationMs(this,inputUri);
+            runOnUiThread(()->{
+                if(isDestroyed())return;
+                if(locked()){toast("Unlock your phone to continue.");return;}
+                if(durationMs<=0){
+                    output.setText("Video could not be read or duration is unavailable. No file modified.");
+                    toast("Unsupported or unreadable video.");
+                    return;
+                }
+                showVideoTrimDialog(inputUri,actualName,nameKnown,durationMs);
+            });
+        });
+    }
+    private void showVideoTrimDialog(android.net.Uri inputUri,String actualName,boolean nameKnown,long durationMs){
+        String shownName=nameKnown?actualName.trim():"unknown (provider did not report name)";
+        long defaultStart=durationMs>8000L?2000L:0L;
+        long defaultEnd=Math.min(durationMs,defaultStart+5000L);
+        String defaultOut=MediaExportHelper.suggestOutputName(nameKnown?actualName:null,defaultStart,defaultEnd);
+        ScrollView scroll=new ScrollView(this);
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20),dp(12),dp(20),dp(12));scroll.addView(box);
+        label(box,"Selected file: "+shownName+"\nDuration: "+durationMs+" ms ("+String.format(Locale.ROOT,"%.2f",durationMs/1000.0)+" s)",14,INK);
+        label(box,"Initial scope: trim + mute audio only. Original clip is never altered. Output is re-encoded to a private staging MP4, verified, then saved via the Android document picker.",13,MUTED);
+        EditText startField=field(box,"Start time (ms)",InputType.TYPE_CLASS_NUMBER);
+        startField.setSingleLine(true);startField.setText(String.valueOf(defaultStart));
+        EditText endField=field(box,"End time (ms)",InputType.TYPE_CLASS_NUMBER);
+        endField.setSingleLine(true);endField.setText(String.valueOf(defaultEnd));
+        EditText outField=field(box,"Suggested output filename (.mp4)",InputType.TYPE_CLASS_TEXT);
+        outField.setSingleLine(true);outField.setText(defaultOut);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Trim & mute video (beta)")
+            .setView(scroll).setNegativeButton("Cancel",(d,w)->output.setText("Video trim cancelled. Nothing changed."))
+            .setPositiveButton("Export",null).create();
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(mediaBusy||locked()){dialog.dismiss();return;}
+            long startMs,endMs;
+            try{
+                startMs=Long.parseLong(startField.getText().toString().trim());
+                endMs=Long.parseLong(endField.getText().toString().trim());
+            }catch(NumberFormatException e){
+                startField.setError("Enter valid whole millisecond numbers.");return;
+            }
+            if(endMs>durationMs){
+                endField.setError("End time exceeds clip duration ("+durationMs+" ms).");return;
+            }
+            MediaTrimSpec spec;
+            try{
+                spec=MediaTrimSpec.of(startMs,endMs,true,outField.getText().toString(),nameKnown?actualName:null);
+            }catch(IllegalArgumentException e){
+                outField.setError(e.getMessage());toast(e.getMessage());return;
+            }
+            dialog.dismiss();
+            startVideoTrimStage(inputUri,actualName,nameKnown,durationMs,spec);
+        }));
+        dialog.show();
+    }
+    private void startVideoTrimStage(android.net.Uri inputUri,String actualName,boolean nameKnown,long durationMs,MediaTrimSpec spec){
+        if(mediaBusy||locked())return;
+        java.util.concurrent.atomic.AtomicBoolean cancelFlag=new java.util.concurrent.atomic.AtomicBoolean(false);
+        mediaCancelled=cancelFlag;
+        setMediaBusy(true);
+        output.setText("Trimming & muting to private staging MP4 ("+spec.startMs+"–"+spec.endMs+" ms)…");
+        io.submit(()->{
+            java.io.File staged=null;
+            MediaTrimEngine.Report stageReport;
+            long stagedBytes=0L;
+            String stagedSha="";
+            try{
+                if(locked())throw new java.io.IOException("Device locked before trimming.");
+                staged=java.io.File.createTempFile("buddy-trim-",".mp4",videoStagingDir());
+                stageReport=MediaTrimEngine.trimAndMute(this,inputUri,staged,spec,cancelFlag,MediaTrimEngine.DEFAULT_TIMEOUT_MS);
+                if(stageReport.ok){
+                    if(cancelFlag.get())throw new java.io.IOException("Export cancelled by user.");
+                    stagedBytes=staged.length();
+                    stagedSha=MediaExportHelper.sha256File(staged.toPath());
+                }
+            }catch(Exception e){
+                if(staged!=null&&staged.exists())staged.delete();
+                staged=null;
+                stageReport=new MediaTrimEngine.Report(false,0,0,-1,e.getMessage()==null?"Staging failed.":e.getMessage());
+            }
+            final java.io.File finalStaged=staged;
+            final MediaTrimEngine.Report finalReport=stageReport;
+            final long finalBytes=stagedBytes;
+            final String finalSha=stagedSha;
+            runOnUiThread(()->{
+                setMediaBusy(false);
+                if(mediaCancelled==cancelFlag)mediaCancelled=null;
+                if(isDestroyed()||cancelFlag.get()||!finalReport.ok||finalStaged==null||!finalStaged.isFile()){
+                    if(finalStaged!=null&&finalStaged.exists())finalStaged.delete();
+                    if(!isDestroyed()){
+                        output.setText("Video trim NOT completed: "+(cancelFlag.get()?"Cancelled by user.":finalReport.reason));
+                        toast(cancelFlag.get()?"Video export cancelled.":"Video trim failed.");
+                    }
+                    return;
+                }
+                if(locked()){
+                    finalStaged.delete();
+                    output.setText("Device locked after staging. Nothing saved.");
+                    return;
+                }
+                pendingMedia=new MediaJob(inputUri,actualName,nameKnown,durationMs,spec,finalStaged,finalBytes,finalSha,true);
+                output.setText("Staged MP4 verified ("+finalReport.videoFrames+" frames, "+finalReport.audioTracks+" audio, "+finalBytes+" bytes). Choose destination to save…");
+                Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("video/mp4")
+                    .putExtra(Intent.EXTRA_TITLE,spec.outputFileName);
+                try{startActivityForResult(create,VIDEO_EXPORT_SAVE);}
+                catch(ActivityNotFoundException|SecurityException e){
+                    cleanupMediaJob(pendingMedia);pendingMedia=null;
+                    output.setText("No document picker available to save MP4. Staging file deleted.");
+                }
+            });
+        });
+    }
+    private void bestEffortDeleteDocument(android.net.Uri uri){
+        try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);}catch(Exception ignored){}
+    }
+    private void copyAndVerifyVideoExport(MediaJob job,android.net.Uri destUri){
+        java.util.concurrent.atomic.AtomicBoolean cancelFlag=new java.util.concurrent.atomic.AtomicBoolean(false);
+        mediaCancelled=cancelFlag;
+        setMediaBusy(true);
+        output.setText("Copying verified MP4 to selected destination and re-verifying…");
+        io.submit(()->{
+            boolean ok=false;
+            String actualName=null;
+            boolean nameKnown=false;
+            long verifiedBytes=0L;
+            String verifiedSha="";
+            long durationUs=0L;
+            int frames=0, audioTracks=-1;
+            String reason="";
+            boolean wroteAny=false;
+            try{
+                if(locked())throw new java.io.IOException("Device locked before saving.");
+                long deadlineMs=System.currentTimeMillis()+MediaTrimEngine.DEFAULT_TIMEOUT_MS;
+                java.io.OutputStream rawOut=getContentResolver().openOutputStream(destUri,"wt");
+                if(rawOut==null)throw new java.io.IOException("Document provider refused write stream.");
+                wroteAny=true;
+                MediaExportHelper.CopyResult copy;
+                try(java.io.InputStream in=new java.io.FileInputStream(job.stagedFile);
+                    java.io.OutputStream out=rawOut){
+                    copy=MediaExportHelper.copyWithCancel(in,out,job.stagedBytes,cancelFlag,deadlineMs);
+                }
+                if(!copy.ok)throw new java.io.IOException(copy.reason);
+                actualName=resolveDisplayName(destUri);
+                nameKnown=MediaExportHelper.isDisplayNameKnown(actualName);
+                java.io.InputStream readBack=getContentResolver().openInputStream(destUri);
+                MediaExportHelper.StreamVerification sv=MediaExportHelper.verifyCopiedStream(
+                    readBack,job.stagedBytes,job.stagedSha256,actualName,cancelFlag);
+                if(!sv.ok)throw new java.io.IOException(sv.reason);
+                verifiedBytes=sv.byteCount;
+                verifiedSha=sv.sha256;
+                MediaTrimEngine.Report mediaCheck=MediaTrimEngine.verifyUriOutput(this,destUri,job.spec);
+                if(!mediaCheck.ok)throw new java.io.IOException(mediaCheck.reason);
+                durationUs=mediaCheck.durationUs;
+                frames=mediaCheck.videoFrames;
+                audioTracks=mediaCheck.audioTracks;
+                ok=true;
+            }catch(Exception e){
+                reason=e.getMessage()==null?"Copy/verification failed.":e.getMessage();
+                if(wroteAny)bestEffortDeleteDocument(destUri);
+            }finally{
+                cleanupMediaJob(job);
+            }
+            final String msg=MediaExportHelper.trimStatusMessage(ok,actualName,nameKnown,durationUs,frames,audioTracks,verifiedBytes,verifiedSha,reason);
+            final boolean finalOk=ok;
+            runOnUiThread(()->{
+                setMediaBusy(false);
+                if(mediaCancelled==cancelFlag)mediaCancelled=null;
+                if(isDestroyed())return;
+                output.setText(msg);
+                toast(finalOk?"Video exported & verified.":"Video export NOT verified.");
+            });
+        });
+    }
+    private BuddyLocalNotes loadLocalNotes(){
+        BuddyLocalNotes store=new BuddyLocalNotes();
+        android.content.SharedPreferences prefs=getSharedPreferences("buddy_notes",MODE_PRIVATE);
+        java.util.List<String> keys=new ArrayList<>(prefs.getAll().keySet());
+        Collections.sort(keys);
+        for(String k:keys){
+            String raw=prefs.getString(k,"");
+            int sep=raw==null?-1:raw.indexOf('|');
+            if(sep>0){
+                try{
+                    long ts=Long.parseLong(raw.substring(0,sep));
+                    store.restore(k,raw.substring(sep+1),ts);
+                }catch(RuntimeException ignored){}
+            }
+        }
+        return store;
+    }
+    private void confirmAddLocalNote(String text){
+        if(locked())return;
+        String validated;
+        try{validated=BuddyLocalNotes.validateText(text);}
+        catch(IllegalArgumentException e){toast(e.getMessage());showReply(e.getMessage());return;}
+        final String clean=validated;
+        new AlertDialog.Builder(this).setTitle("Save local note?")
+            .setMessage(clean+"\n\nStored on this phone only (no cloud sync, no backup). Do not store passwords or banking info.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Save note",(d,w)->{
+                if(locked())return;
+                try{
+                    BuddyLocalNotes store=loadLocalNotes();
+                    BuddyLocalNotes.Note note=store.add(clean,System.currentTimeMillis());
+                    getSharedPreferences("buddy_notes",MODE_PRIVATE).edit()
+                        .putString(note.id,BuddyLocalNotes.encodeLine(note)).apply();
+                    showReply("Saved local note ("+store.size()+"/"+BuddyLocalNotes.MAX_NOTES+").");
+                }catch(IllegalArgumentException|IllegalStateException e){
+                    showReply(e.getMessage());
+                }
+            }).show();
+    }
+    private void showLocalNotesDialog(){
+        if(locked())return;
+        BuddyLocalNotes store=loadLocalNotes();
+        java.util.List<BuddyLocalNotes.Note> list=store.list();
+        String[] labels=new String[list.size()];
+        for(int i=0;i<list.size();i++)labels[i]=list.get(i).text;
+        AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle("Local notes ("+list.size()+"/"+BuddyLocalNotes.MAX_NOTES+")");
+        if(list.isEmpty()){
+            b.setMessage("No local notes yet. Tap Add note or type 'note: buy milk'. Stored only on this device; no secrets or banking data.");
+        }else{
+            b.setItems(labels,(d,idx)->{
+                BuddyLocalNotes.Note target=list.get(idx);
+                new AlertDialog.Builder(this).setTitle("Delete this note?")
+                    .setMessage(target.text)
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Delete",(a,w)->{
+                        getSharedPreferences("buddy_notes",MODE_PRIVATE).edit().remove(target.id).apply();
+                        toast("Local note deleted.");
+                    }).show();
+            });
+        }
+        b.setNegativeButton("Close",null)
+         .setPositiveButton("Add note",(d,w)->{
+             EditText input=new EditText(this);
+             input.setHint("Short non-sensitive note (max 240 chars)");
+             input.setSaveEnabled(false);
+             new AlertDialog.Builder(this).setTitle("New local note").setView(input)
+                 .setNegativeButton("Cancel",null)
+                 .setPositiveButton("Review",(a,v)->confirmAddLocalNote(input.getText().toString())).show();
+         }).show();
+    }
     private void confirmSend(){
         if(busy||locked())return;
         String p=prompt.getText().toString().trim();
@@ -603,6 +1038,11 @@ public final class MainActivity extends Activity {
         
         if(PaymentDraft.looksLikePayment(p)){showReply("Buddy does not access payments or banking. No action was taken.");return;}
         if(AppSafety.sensitiveText(p)){showReply("Buddy does not access payment or banking apps or screens.");return;}
+        String low=p.toLowerCase(Locale.ROOT);
+        if(low.equals("list notes")||low.equals("show notes")){showLocalNotesDialog();return;}
+        if(low.startsWith("note:")||low.startsWith("add note:")||low.startsWith("remember:")){
+            confirmAddLocalNote(p.substring(p.indexOf(':')+1));return;
+        }
         BuddyLocalWork.Result local=BuddyLocalWork.run(p,new java.util.Date());
         if(local!=null){BuddyTaskStatus.local(local);refreshDashboard();showReply(local.text());return;}
         if(handleLocal(p)||handleLesson(p))return;
@@ -671,8 +1111,14 @@ public final class MainActivity extends Activity {
         if(discard!=null)discard.setVisibility(View.GONE);
     }
     @Override protected void onDestroy(){
+        if(mediaCancelled!=null)mediaCancelled.set(true);
+        if(!isChangingConfigurations()){
+            cleanupMediaJob(pendingMedia);
+            pendingMedia=null;
+            purgeStagedVideos();
+        }
         if(speechModelRecovery!=null)speechModelRecovery.close();
-        stopOffline();handler.removeCallbacksAndMessages(null);network.shutdownNow();
+        stopOffline();handler.removeCallbacksAndMessages(null);network.shutdownNow();io.shutdownNow();
         if(tts!=null){tts.stop();tts.shutdown();}
         super.onDestroy();
     }

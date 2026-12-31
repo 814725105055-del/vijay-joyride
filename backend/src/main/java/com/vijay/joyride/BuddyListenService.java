@@ -53,6 +53,7 @@ public final class BuddyListenService extends Service {
     private String requestedLanguage;
     private boolean receiverRegistered;
     private Toast launchFeedback;
+    private long protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
     // Process-local, fixed vocabulary only. No transcript, audio, app contents,
     // persistent history or upload. The ongoing notification shows the latest stage.
     enum Diagnostic {
@@ -76,28 +77,46 @@ public final class BuddyListenService extends Service {
         @Override public void onReceive(Context c,Intent i){
             if(Intent.ACTION_SCREEN_OFF.equals(i.getAction())){
                 armedUntil=0;release();clearLaunchFeedback();markDiagnostic(Diagnostic.PROTECTED);
+                protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
                 if(h!=null)h.removeCallbacksAndMessages(null);
                 if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
                 getSystemService(NotificationManager.class).notify(ID,notice("Paused while screen is off"));
             }else if(Intent.ACTION_SCREEN_ON.equals(i.getAction())||Intent.ACTION_USER_PRESENT.equals(i.getAction())){
+                protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
                 h.removeCallbacksAndMessages(null);h.post(BuddyListenService.this::listen);
             }
         }
     };
+    private long dispatchToken;
+    private void clearAmplitude(){if(JoyControls.instance!=null)JoyControls.instance.clearVoiceAmplitude();}
+    void suspendForLaunchTransition(){
+        ++dispatchToken;
+        armedUntil=0;release();clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
+        if(stopped)return;
+        protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
+        getSystemService(NotificationManager.class).notify(ID,notice("Launching app • paused during transition"));
+        h.postDelayed(this::listen,LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS);
+    }
     void cutoffForProtectedWindow(){
-        armedUntil=0;release();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
+        ++dispatchToken;
+        armedUntil=0;release();clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
         if(stopped)return;
         markDiagnostic(Diagnostic.PROTECTED);
+        long delay=protectedBackoffMs;
+        protectedBackoffMs=LaunchTransitionPolicy.nextProtectedDelayMs(delay);
         getSystemService(NotificationManager.class).notify(ID,notice("Paused on protected screen"));
-        h.postDelayed(this::listen,500);
+        h.postDelayed(this::listen,delay);
     }
     void onWindowChanged(){
         JoyControls c=JoyControls.instance;
-        if(c==null||!c.speechAllowed())cutoffForProtectedWindow();
+        if(c==null||!c.speechAllowed()){cutoffForProtectedWindow();return;}
+        protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
+        if(!stopped&&!manual&&!listening){h.removeCallbacksAndMessages(null);h.post(this::listen);}
     }
     private void stopNow(){
+        ++dispatchToken;
         BuddyTaskStatus.set(BuddyTaskStatus.Phase.PAUSED,0,0);
-        stopped=true;armedUntil=0;release();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
+        stopped=true;armedUntil=0;release();clearAmplitude();clearLaunchFeedback();h.removeCallbacksAndMessages(null);
         if(JoyControls.instance!=null)JoyControls.instance.cancelVoiceWork();
         stopSelf();
     }
@@ -108,9 +127,11 @@ public final class BuddyListenService extends Service {
         markDiagnostic(Diagnostic.FINAL_RECOGNIZED);
         String cmd=WakeCommand.extract(transcript,SystemClock.elapsedRealtime()<armedUntil);
         armedUntil=0;
+        clearAmplitude();
         if(WakeCommand.stop(cmd)){stopNow();return;}
         if(cmd==null){captureDiagnostic(Diagnostic.NO_WAKE);h.postDelayed(this::listen,100);return;}
         markDiagnostic(Diagnostic.WAKE_ACCEPTED);
+        final long runToken=++dispatchToken;
         c.reactVoice(BuddyFaceView.Mood.LISTEN,"Buddy listening",cmd.isEmpty()?7000:0);
         voiceStage("Wake detected • listening",false);
         if(cmd.isEmpty()){
@@ -120,7 +141,10 @@ public final class BuddyListenService extends Service {
         }
         // Give the face one frame to show listening before the working/launch state.
         h.postDelayed(()->{
-            if(stopped||locked()||JoyControls.instance!=c||!c.speechAllowed()){cutoffForProtectedWindow();return;}
+            if(stopped||BuddyToolRouter.isStale(runToken,dispatchToken)||locked()||JoyControls.instance!=c||!c.speechAllowed()){
+                if(!stopped&&!BuddyToolRouter.isStale(runToken,dispatchToken))cutoffForProtectedWindow();
+                return;
+            }
             c.launchFromTranscript(cmd);
             h.postDelayed(this::listen,100);
         },260);
@@ -202,8 +226,11 @@ public final class BuddyListenService extends Service {
         if(!getSystemService(PowerManager.class).isInteractive())return;
         if(fallback==null||fallback.current()==null){terminal("Speech provider unavailable.");return;}
         if(locked()||JoyControls.instance==null||!JoyControls.instance.speechAllowed()||JoyControls.instance.voiceBusy()){
-            armedUntil=0;h.postDelayed(this::listen,500);return;
+            long delay=protectedBackoffMs;
+            protectedBackoffMs=LaunchTransitionPolicy.nextProtectedDelayMs(delay);
+            armedUntil=0;h.postDelayed(this::listen,delay);return;
         }
+        protectedBackoffMs=LaunchTransitionPolicy.BASE_PROTECTED_DELAY_MS;
         if(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){stopSelf();return;}
         final int token=++generation;
         try{
@@ -219,14 +246,18 @@ public final class BuddyListenService extends Service {
                     if(active())getSystemService(NotificationManager.class).notify(ID,notice("Hey Buddy ready • "+mode.language()+" • "+(mode.offline()?"offline":"system speech")+(mode.language().equals(requestedLanguage)?"":" • fallback from "+requestedLanguage)));
                 }
                 public void onBeginningOfSpeech(){if(active())captureDiagnostic(Diagnostic.CAPTURE_STARTED);}
-                public void onRmsChanged(float r){}
+                public void onRmsChanged(float r){
+                    if(active()&&JoyControls.instance!=null&&JoyControls.instance.speechAllowed())
+                        JoyControls.instance.updateVoiceAmplitude(r);
+                }
                 public void onBufferReceived(byte[] b){}
-                public void onEndOfSpeech(){if(active())captureDiagnostic(Diagnostic.CAPTURE_ENDED);}
+                public void onEndOfSpeech(){if(active()){clearAmplitude();captureDiagnostic(Diagnostic.CAPTURE_ENDED);}}
                 public void onPartialResults(Bundle b){}
                 public void onEvent(int e,Bundle b){}
                 public void onError(int e){
                     if(!active())return;
                     listening=false;
+                    clearAmplitude();
                     if(e==SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS){status("Vijay, microphone permission needed.");stopSelf();return;}
                     if(e==SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED||e==SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE){
                         advance("Selected speech language unavailable.");return;
