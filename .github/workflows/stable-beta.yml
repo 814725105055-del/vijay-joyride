@@ -194,10 +194,12 @@ jobs:
             grep -Fx 'INSTRUMENTATION_RESULT: stream=NATIVE MEDIA ENGINE PASSED: crop, fit, rotated refusal, cancellation, original hashes (await independent decode)' native-media.txt
             ! grep -F 'NATIVE MEDIA ENGINE FAILED:' native-media.txt
             mkdir -p native-media-evidence
-            for file in b24_synthetic.mp4 b24_crop.mp4 b24_fit.mp4; do
-              adb exec-out run-as com.vijay.joyride.beta cat "cache/$file" > "native-media-evidence/$file"
-              test -s "native-media-evidence/$file"
-            done
+            adb exec-out run-as com.vijay.joyride.beta cat cache/b24_synthetic.mp4 > native-media-evidence/b24_synthetic.mp4
+            test -s native-media-evidence/b24_synthetic.mp4
+            adb exec-out run-as com.vijay.joyride.beta cat cache/b24_crop.mp4 > native-media-evidence/b24_crop.mp4
+            test -s native-media-evidence/b24_crop.mp4
+            adb exec-out run-as com.vijay.joyride.beta cat cache/b24_fit.mp4 > native-media-evidence/b24_fit.mp4
+            test -s native-media-evidence/b24_fit.mp4
             python3 tests/native_media_readback.py native-media-evidence | tee native-media-readback.txt
             grep -F 'NATIVE MEDIA INDEPENDENT READBACK PASSED:' native-media-readback.txt
       - name: Verify and name only the tested standalone APK
