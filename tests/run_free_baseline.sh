@@ -52,6 +52,25 @@ adb install "$candidate" | tee -a "$log"
 adb install tests/fixtures/build/outputs/apk/playback/debug/fixtures-playback-debug.apk
 adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 trap 'adb shell am force-stop org.buddy.fixture.playback >/dev/null 2>&1 || true' EXIT
+# UiAutomationConnection uses Runtime.exec and does not interpret shell pipes. A
+# fixed script runs as disposable emulator shell, filters raw account/network data
+# entirely on-device, and prints only the six expected allowlisted result lines.
+cat > free-state-probe.sh <<'PROBE'
+#!/system/bin/sh
+set -eu
+test "$(settings get global airplane_mode_on)" = 1
+test "$(settings get global wifi_on)" = 0
+test "$(settings get global mobile_data)" = 0
+test "$(dumpsys connectivity | grep -E '^[[:space:]]*Active default network:' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')" = 'Active default network: none'
+test "$(dumpsys account | grep -E '^[[:space:]]*Accounts: [0-9]+[[:space:]]*$' | sed -E 's/^[[:space:]]+//;s/[[:space:]]+$//')" = 'Accounts: 0'
+test "$(am get-current-user)" = 0
+printf '%s\n' 'airplane=1' 'wifi=0' 'mobileData=0' 'defaultNetwork=none' 'accountCount=0' 'currentUser=0'
+PROBE
+adb push free-state-probe.sh /data/local/tmp/buddy-free-state.sh
+adb shell chmod 644 /data/local/tmp/buddy-free-state.sh
+expected_probe="$(printf '%s\n' 'airplane=1' 'wifi=0' 'mobileData=0' 'defaultNetwork=none' 'accountCount=0' 'currentUser=0')"
+test "$(adb shell sh /data/local/tmp/buddy-free-state.sh | tr -d '\r')" = "$expected_probe"
+echo 'FREE HOST shell probe verified account/network state before instrumentation' | tee -a "$log"
 # Re-use exact B28 action assertions, with dedicated branch selecting typed UI and clean onboarding.
 adb logcat -d -s AndroidRuntime:E > "free-preflight-runtime-api${api}.txt"
 adb logcat -c
