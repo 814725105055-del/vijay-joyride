@@ -128,6 +128,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: |
+            # Disposable Android 16 emulator: keep OS window transitions disabled,
+            # but enable animator feedback for the motion-positive regression.
+            # The app continues to respect reduced-motion settings on real devices.
+            adb shell settings put global animator_duration_scale 1.0
+            test "$(adb shell settings get global animator_duration_scale | tr -d '\r')" = 1.0
             python3 tests/coexistence.py prepare
             BUDDY_TEST_PACKAGE=com.vijay.joyride.beta python3 tests/emulator_b15.py || touch legacy-smoke-failed
             adb install -r tests/fixtures/build/outputs/apk/notebook/debug/fixtures-notebook-debug.apk
