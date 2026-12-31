@@ -47,12 +47,12 @@ public final class MainActivity extends Activity {
         final MediaTrimSpec spec;
         final java.io.File stagedFile;
         final long stagedBytes;
-        final String stagedSha256;
+        final String stagedSha256,originalSha256;
         final boolean stageVerified;
-        MediaJob(android.net.Uri inputUri,String inputDisplayName,boolean inputNameKnown,long durationMs,MediaTrimSpec spec,java.io.File stagedFile,long stagedBytes,String stagedSha256,boolean stageVerified){
+        MediaJob(android.net.Uri inputUri,String inputDisplayName,boolean inputNameKnown,long durationMs,MediaTrimSpec spec,java.io.File stagedFile,long stagedBytes,String stagedSha256,String originalSha256,boolean stageVerified){
             this.inputUri=inputUri;this.inputDisplayName=inputDisplayName;this.inputNameKnown=inputNameKnown;
             this.durationMs=durationMs;this.spec=spec;this.stagedFile=stagedFile;
-            this.stagedBytes=stagedBytes;this.stagedSha256=stagedSha256;this.stageVerified=stageVerified;
+            this.stagedBytes=stagedBytes;this.stagedSha256=stagedSha256;this.originalSha256=originalSha256;this.stageVerified=stageVerified;
         }
     }
     private static final class RetainedState {
@@ -69,9 +69,20 @@ public final class MainActivity extends Activity {
     private TextView languageModeHint, englishStatusLabel;
     private EditText sourceTranscriptBox, englishOutputBox;
     private Button translateEnglishButton, englishFixtureButton, copyEnglishButton, exportEnglishButton;
+    private LinearLayout codeWorkPanel;
+    private Spinner codeLanguageSpinner;
+    private EditText codeRequestBox, codeFilenameBox, codeSourceBox;
+    private TextView codeExplanationLabel, codeStatusLabel;
+    private Button generateCodeButton, codeFixtureButton, retryCodeButton, copyCodeButton, exportCodeFromModeButton;
     private long aiRequestToken;
     private long shareRequestToken;
     private long translationRequestToken;
+    private long codeRequestToken;
+    private boolean codeRetryAllowed;
+    private boolean codeRetryUsed;
+    private String lastCodeRequest="";
+    private String lastCodeLanguage="Python";
+    private boolean lastCodeGemini=true;
     private java.util.concurrent.atomic.AtomicBoolean aiCancelled;
     private final Set<String> seenAiCallIds=Collections.synchronizedSet(new LinkedHashSet<>());
     private final Set<String> seenShareIds=Collections.synchronizedSet(new LinkedHashSet<>());
@@ -124,14 +135,17 @@ public final class MainActivity extends Activity {
         RadioButton modeCmd=new RadioButton(this);modeCmd.setId(View.generateViewId());modeCmd.setText("Command (local actions / wake)");
         RadioButton modeDictate=new RadioButton(this);modeDictate.setId(View.generateViewId());modeDictate.setText("Dictate source (plain text only • no tool dispatch)");
         RadioButton modeEnglish=new RadioButton(this);modeEnglish.setId(View.generateViewId());modeEnglish.setText("Write proper English (source → English review only)");
-        modeGroup.addView(modeCmd);modeGroup.addView(modeDictate);modeGroup.addView(modeEnglish);
+        RadioButton modeCode=new RadioButton(this);modeCode.setId(View.generateViewId());modeCode.setText("Code work (multi-language • review & SAF export)");
+        modeGroup.addView(modeCmd);modeGroup.addView(modeDictate);modeGroup.addView(modeEnglish);modeGroup.addView(modeCode);
         modeGroup.check(modeCmd.getId());
         main.addView(modeGroup);
         modeGroup.setOnCheckedChangeListener((g,id)->{
             if(id==modeDictate.getId())inputMode=LanguageOutputFlow.Mode.DICTATE_SOURCE;
             else if(id==modeEnglish.getId())inputMode=LanguageOutputFlow.Mode.WRITE_PROPER_ENGLISH;
+            else if(id==modeCode.getId())inputMode=LanguageOutputFlow.Mode.CODE_WORK;
             else inputMode=LanguageOutputFlow.Mode.COMMAND;
             ++translationRequestToken;
+            if(busy)cancelAiRequest();
             if(externalVoice){int request=externalVoiceRequest;externalVoiceRequest=-1;abandonManualSpeech();externalVoice=false;finishActivity(request);}
             stopOffline();
             if(!LanguageOutputFlow.allowsToolDispatch(inputMode)){
@@ -140,6 +154,7 @@ public final class MainActivity extends Activity {
                 if(busy)cancelAiRequest();else ++aiRequestToken;
                 clearProposal();Session.clearAction();
             }
+            ++codeRequestToken;
             refreshModeUi();
         });
         prompt=field(main,"Say or type a command…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
@@ -164,6 +179,35 @@ public final class MainActivity extends Activity {
         exportEnglishButton=button(languagePanel,"Export English text (SAF)",this::exportApprovedEnglish);
         languagePanel.setVisibility(View.GONE);
         main.addView(languagePanel);
+
+        codeWorkPanel=new LinearLayout(this);codeWorkPanel.setOrientation(LinearLayout.VERTICAL);
+        codeWorkPanel.setPadding(dp(12),dp(8),dp(12),dp(8));
+        android.graphics.drawable.GradientDrawable codeBg=new android.graphics.drawable.GradientDrawable();
+        codeBg.setColor(0xffeef2f9);codeBg.setCornerRadius(dp(10));codeWorkPanel.setBackground(codeBg);
+        label(codeWorkPanel,"CODE WORK • Plain data only (NO tool dispatch, NO auto-run, NO shell, NO repo write)",13,INK);
+        label(codeWorkPanel,"Target language:",13,MUTED);
+        codeLanguageSpinner=new Spinner(this);
+        codeLanguageSpinner.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,CodeExport.supportedLanguageLabels()));
+        codeWorkPanel.addView(codeLanguageSpinner);
+        label(codeWorkPanel,"Code request (preserved verbatim):",13,MUTED);
+        codeRequestBox=field(codeWorkPanel,"Example: Write Ohm law calculator (2 A x 12 ohm = 24 V)",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        codeRequestBox.setMinLines(2);
+        generateCodeButton=button(codeWorkPanel,"Generate code (review send)",this::reviewCodeGeneration);
+        codeFixtureButton=button(codeWorkPanel,"Test code fixture (synthetic • not live AI)",this::runSyntheticCodeFixture);
+        retryCodeButton=button(codeWorkPanel,"Retry last code request (once)",this::retryLastCodeRequest);
+        retryCodeButton.setVisibility(View.GONE);
+        codeStatusLabel=label(codeWorkPanel,"",13,MUTED);
+        label(codeWorkPanel,"Filename (validated extension, no paths):",13,MUTED);
+        codeFilenameBox=field(codeWorkPanel,"e.g. ohm_law.py, OhmLaw.java, ohm_law.js",InputType.TYPE_CLASS_TEXT);
+        codeFilenameBox.setSingleLine(true);
+        label(codeWorkPanel,"Source code preview (editable • never auto-executed):",13,MUTED);
+        codeSourceBox=field(codeWorkPanel,"Reviewed code appears here…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        codeSourceBox.setMinLines(5);codeSourceBox.setTypeface(android.graphics.Typeface.MONOSPACE);
+        codeExplanationLabel=label(codeWorkPanel,"",13,INK);codeExplanationLabel.setTextIsSelectable(true);
+        copyCodeButton=button(codeWorkPanel,"Copy reviewed code",this::copyReviewedCode);
+        exportCodeFromModeButton=button(codeWorkPanel,"Export code file (SAF • verify)",this::exportReviewedCode);
+        codeWorkPanel.setVisibility(View.GONE);
+        main.addView(codeWorkPanel);
         button(main,"Prompt Studio • coding & content",this::showPromptStudio);
         button(main,"Export code file (review & verify)",this::showCodeExportDialog);
         button(main,"Share file (verified • SAF)",this::showSafeFileSharePicker);
@@ -451,6 +495,12 @@ public final class MainActivity extends Activity {
                 output.setText(sv.error);
                 return;
             }
+            if(inputMode==LanguageOutputFlow.Mode.CODE_WORK){
+                if(codeRequestBox!=null)codeRequestBox.setText(sv.cleanedSource);
+                if(codeStatusLabel!=null)codeStatusLabel.setText("Code request captured as plain text (no command or tool executed). Review and tap Generate code or synthetic fixture.");
+                output.setText("Code request captured (no action run).");
+                return;
+            }
             if(sourceTranscriptBox!=null)sourceTranscriptBox.setText(sv.cleanedSource);
             if(inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE){
                 if(englishStatusLabel!=null)englishStatusLabel.setText("Dictated source saved as plain text (no command or tool executed).");
@@ -474,7 +524,12 @@ public final class MainActivity extends Activity {
         if(request==AUDIO_PERMISSION&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)listen();
         if((request==46||request==47)&&grants.length>0&&grants[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)startHandsFree();
     }
-    @Override protected void onStop(){if(!externalVoice)stopOffline();if(tts!=null)tts.stop();super.onStop();}
+    @Override protected void onStop(){
+        if(!externalVoice)stopOffline();
+        if(tts!=null)tts.stop();
+        if(locked()&&busy)cancelAiRequest();
+        super.onStop();
+    }
     private void teachHelp(){
         LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(8));
         Spinner mode=new Spinner(this);
@@ -910,6 +965,7 @@ public final class MainActivity extends Activity {
         catch(ActivityNotFoundException|SecurityException e){toast("No video document picker available.");}
     }
     private void inspectPickedVideo(android.net.Uri inputUri){
+        if(!"content".equalsIgnoreCase(inputUri.getScheme())){toast("Choose a local document through the system picker.");return;}
         output.setText("Inspecting selected video…");
         io.submit(()->{
             String actualName=resolveDisplayName(inputUri);
@@ -936,7 +992,15 @@ public final class MainActivity extends Activity {
         LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(20),dp(12),dp(20),dp(12));scroll.addView(box);
         label(box,"Selected file: "+shownName+"\nDuration: "+durationMs+" ms ("+String.format(Locale.ROOT,"%.2f",durationMs/1000.0)+" s)",14,INK);
-        label(box,"Initial scope: trim + mute audio only. Original clip is never altered. Output is re-encoded to a private staging MP4, verified, then saved via the Android document picker.",13,MUTED);
+        label(box,"Trim and mute audio; optional 9:16 crop/fit, moody green grade, and short ASCII caption. Enhanced edits require unrotated limited-range SDR, <=30 fps, <=60 s, up to 1920 input pixels per dimension. Vertical output is 288×512 for lower RAM. Original remains read-only; a new file is saved only after stage verification.",13,MUTED);
+        Spinner layoutPicker=new Spinner(this);
+        ArrayAdapter<String> layoutAdapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,
+            new String[]{"Original dimensions","9:16 centre crop (288×512)","9:16 fit with black bars (288×512)"});
+        layoutAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        layoutPicker.setAdapter(layoutAdapter);box.addView(layoutPicker);
+        CheckBox gradePicker=new CheckBox(this);gradePicker.setText("Moody green grade / warm highlights");box.addView(gradePicker);
+        EditText captionPicker=field(box,"Optional caption (A-Z, digits, spaces; max 12)",InputType.TYPE_CLASS_TEXT);
+        captionPicker.setSingleLine(true);captionPicker.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(12)});
         EditText startField=field(box,"Start time (ms)",InputType.TYPE_CLASS_NUMBER);
         startField.setSingleLine(true);startField.setText(String.valueOf(defaultStart));
         EditText endField=field(box,"End time (ms)",InputType.TYPE_CLASS_NUMBER);
@@ -960,7 +1024,8 @@ public final class MainActivity extends Activity {
             }
             MediaTrimSpec spec;
             try{
-                spec=MediaTrimSpec.of(startMs,endMs,true,outField.getText().toString(),nameKnown?actualName:null);
+                spec=MediaTrimSpec.of(startMs,endMs,true,outField.getText().toString(),nameKnown?actualName:null,
+                    MediaPixelTransform.Layout.values()[layoutPicker.getSelectedItemPosition()],gradePicker.isChecked(),captionPicker.getText().toString());
             }catch(IllegalArgumentException e){
                 outField.setError(e.getMessage());toast(e.getMessage());return;
             }
@@ -979,15 +1044,18 @@ public final class MainActivity extends Activity {
             java.io.File staged=null;
             MediaTrimEngine.Report stageReport;
             long stagedBytes=0L;
-            String stagedSha="";
+            String stagedSha="",originalSha="";
             try{
                 if(locked())throw new java.io.IOException("Device locked before trimming.");
+                originalSha=fingerprintVideoInput(inputUri,cancelFlag);
+                if(locked()||cancelFlag.get())throw new java.io.IOException("Device locked or export cancelled before trimming.");
                 staged=java.io.File.createTempFile("buddy-trim-",".mp4",videoStagingDir());
                 stageReport=MediaTrimEngine.trimAndMute(this,inputUri,staged,spec,cancelFlag,MediaTrimEngine.DEFAULT_TIMEOUT_MS);
                 if(stageReport.ok){
                     if(cancelFlag.get())throw new java.io.IOException("Export cancelled by user.");
                     stagedBytes=staged.length();
                     stagedSha=MediaExportHelper.sha256File(staged.toPath());
+                    if(!originalSha.equals(fingerprintVideoInput(inputUri,cancelFlag)))throw new java.io.IOException("Original changed during staging. Nothing exported.");
                 }
             }catch(Exception e){
                 if(staged!=null&&staged.exists())staged.delete();
@@ -998,6 +1066,7 @@ public final class MainActivity extends Activity {
             final MediaTrimEngine.Report finalReport=stageReport;
             final long finalBytes=stagedBytes;
             final String finalSha=stagedSha;
+            final String finalOriginalSha=originalSha;
             runOnUiThread(()->{
                 setMediaBusy(false);
                 if(mediaCancelled==cancelFlag)mediaCancelled=null;
@@ -1014,8 +1083,8 @@ public final class MainActivity extends Activity {
                     output.setText("Device locked after staging. Nothing saved.");
                     return;
                 }
-                pendingMedia=new MediaJob(inputUri,actualName,nameKnown,durationMs,spec,finalStaged,finalBytes,finalSha,true);
-                output.setText("Staged MP4 verified ("+finalReport.videoFrames+" frames, "+finalReport.audioTracks+" audio, "+finalBytes+" bytes). Choose destination to save…");
+                pendingMedia=new MediaJob(inputUri,actualName,nameKnown,durationMs,spec,finalStaged,finalBytes,finalSha,finalOriginalSha,true);
+                output.setText("Staged MP4 verified by track probe"+(spec.enhanced()?" and frame decode":"")+" ("+finalReport.videoFrames+" video samples, "+finalReport.audioTracks+" audio, "+finalBytes+" bytes); original fingerprint unchanged. Choose a new destination…");
                 Intent create=new Intent(Intent.ACTION_CREATE_DOCUMENT)
                     .addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("video/mp4")
@@ -1031,6 +1100,17 @@ public final class MainActivity extends Activity {
     private void bestEffortDeleteDocument(android.net.Uri uri){
         try{android.provider.DocumentsContract.deleteDocument(getContentResolver(),uri);}catch(Exception ignored){}
     }
+    private String fingerprintVideoInput(android.net.Uri uri,java.util.concurrent.atomic.AtomicBoolean cancelled)throws java.io.IOException{
+        if(uri==null||!"content".equalsIgnoreCase(uri.getScheme()))throw new java.io.IOException("A document-picker URI is required.");
+        return MediaExportHelper.inputFingerprint(getContentResolver().openInputStream(uri),cancelled,
+            System.currentTimeMillis()+MediaTrimEngine.DEFAULT_TIMEOUT_MS);
+    }
+    private boolean videoSameDocument(android.net.Uri inputUri,android.net.Uri outputUri){
+        if(inputUri==null||outputUri==null||inputUri.equals(outputUri))return true;
+        if(!java.util.Objects.equals(inputUri.getAuthority(),outputUri.getAuthority()))return false;
+        try{return android.provider.DocumentsContract.getDocumentId(inputUri).equals(android.provider.DocumentsContract.getDocumentId(outputUri));}
+        catch(IllegalArgumentException e){return false;}
+    }
     private void copyAndVerifyVideoExport(MediaJob job,android.net.Uri destUri){
         java.util.concurrent.atomic.AtomicBoolean cancelFlag=new java.util.concurrent.atomic.AtomicBoolean(false);
         mediaCancelled=cancelFlag;
@@ -1045,9 +1125,19 @@ public final class MainActivity extends Activity {
             long durationUs=0L;
             int frames=0, audioTracks=-1;
             String reason="";
-            boolean wroteAny=false;
+            boolean wroteAny=false,confirmedNewEmpty=false;
             try{
-                if(locked())throw new java.io.IOException("Device locked before saving.");
+                if(locked()||cancelFlag.get())throw new java.io.IOException("Device locked or export cancelled before saving.");
+                if(!job.originalSha256.equals(fingerprintVideoInput(job.inputUri,cancelFlag)))
+                    throw new java.io.IOException("Original changed after review; select a fresh input.");
+                if(destUri==null||!"content".equalsIgnoreCase(destUri.getScheme())||videoSameDocument(job.inputUri,destUri))
+                    throw new java.io.IOException("Destination might be the original input. Select a new document.");
+                // ACTION_CREATE_DOCUMENT should return a new empty file, never truncate an existing document.
+                try(java.io.InputStream existing=getContentResolver().openInputStream(destUri)){
+                    if(existing==null||existing.read()!=-1)throw new java.io.IOException("Destination is not a new empty file. Nothing written.");
+                    confirmedNewEmpty=true;
+                }
+                if(locked()||cancelFlag.get())throw new java.io.IOException("Device locked or export cancelled before saving.");
                 long deadlineMs=System.currentTimeMillis()+MediaTrimEngine.DEFAULT_TIMEOUT_MS;
                 java.io.OutputStream rawOut=getContentResolver().openOutputStream(destUri,"wt");
                 if(rawOut==null)throw new java.io.IOException("Document provider refused write stream.");
@@ -1071,14 +1161,21 @@ public final class MainActivity extends Activity {
                 durationUs=mediaCheck.durationUs;
                 frames=mediaCheck.videoFrames;
                 audioTracks=mediaCheck.audioTracks;
+                if(!job.originalSha256.equals(fingerprintVideoInput(job.inputUri,cancelFlag)))
+                    throw new java.io.IOException("Original fingerprint changed during save; output not verified.");
+                if(locked()||cancelFlag.get())throw new java.io.IOException("Device locked or export cancelled before verification completed.");
                 ok=true;
             }catch(Exception e){
                 reason=e.getMessage()==null?"Copy/verification failed.":e.getMessage();
-                if(wroteAny)bestEffortDeleteDocument(destUri);
+                if(wroteAny||confirmedNewEmpty){
+                    try{if(!android.provider.DocumentsContract.deleteDocument(getContentResolver(),destUri))reason+=" Provider did not confirm partial output deletion.";}
+                    catch(Exception ignored){reason+=" Provider could not remove partial output; delete the incomplete destination manually.";}
+                }
             }finally{
                 cleanupMediaJob(job);
             }
-            final String msg=MediaExportHelper.trimStatusMessage(ok,actualName,nameKnown,durationUs,frames,audioTracks,verifiedBytes,verifiedSha,reason);
+            final String msg=MediaExportHelper.trimStatusMessage(ok,actualName,nameKnown,durationUs,frames,audioTracks,verifiedBytes,verifiedSha,reason)
+                +(ok?"\nOriginal SHA-256 unchanged; "+(job.spec.enhanced()?"independent frame decode passed":"track probe passed")+".":"");
             final boolean finalOk=ok;
             runOnUiThread(()->{
                 setMediaBusy(false);
@@ -1161,10 +1258,15 @@ public final class MainActivity extends Activity {
     }
     private void refreshModeUi(){
         if(languagePanel==null)return;
-        boolean plain=!LanguageOutputFlow.allowsToolDispatch(inputMode);
-        languagePanel.setVisibility(plain?View.VISIBLE:View.GONE);
-        if(send!=null)send.setText(plain?"Keep as source text":"Send");
-        if(plain&&languageModeHint!=null){
+        boolean langMode=inputMode==LanguageOutputFlow.Mode.DICTATE_SOURCE
+            ||inputMode==LanguageOutputFlow.Mode.WRITE_PROPER_ENGLISH;
+        boolean codeMode=inputMode==LanguageOutputFlow.Mode.CODE_WORK;
+        languagePanel.setVisibility(langMode?View.VISIBLE:View.GONE);
+        if(codeWorkPanel!=null)codeWorkPanel.setVisibility(codeMode?View.VISIBLE:View.GONE);
+        if(send!=null){
+            send.setText(codeMode?"Keep as code request":langMode?"Keep as source text":"Send");
+        }
+        if(langMode&&languageModeHint!=null){
             languageModeHint.setText("Mode: "+inputMode.label
                 +" • Source: "+LanguageOutputFlow.sourceLanguageName(languageIndex())
                 +" → Target: English\nPlain data only — commands and tool calls are DISABLED in this mode.");
@@ -1175,6 +1277,148 @@ public final class MainActivity extends Activity {
         if(englishFixtureButton!=null){
             englishFixtureButton.setVisibility(inputMode==LanguageOutputFlow.Mode.WRITE_PROPER_ENGLISH?View.VISIBLE:View.GONE);
         }
+    }
+    private String selectedCodeLanguage(){
+        if(codeLanguageSpinner==null||codeLanguageSpinner.getSelectedItem()==null)return "Python";
+        return codeLanguageSpinner.getSelectedItem().toString();
+    }
+    private void clearCodeOutput(){
+        if(codeFilenameBox!=null)codeFilenameBox.setText("");
+        if(codeSourceBox!=null)codeSourceBox.setText("");
+        if(codeExplanationLabel!=null)codeExplanationLabel.setText("");
+    }
+    private void reviewCodeGeneration(){
+        if(busy||locked()||inputMode!=LanguageOutputFlow.Mode.CODE_WORK)return;
+        String req=codeRequestBox==null?"":codeRequestBox.getText().toString();
+        LanguageOutputFlow.SourceValidation sv=CodeOutputFlow.validateRequest(req,-1f,false);
+        if(!sv.ok){
+            if(codeStatusLabel!=null)codeStatusLabel.setText(sv.error);
+            toast(sv.error);return;
+        }
+        if(offlineOnly.isChecked()){
+            String msg="Code generation unavailable in Offline-only mode. Use the synthetic fixture or edit code manually.";
+            if(codeStatusLabel!=null)codeStatusLabel.setText(msg);
+            output.setText(msg);return;
+        }
+        String k=key.getText().toString().trim(), m=model.getText().toString().trim();
+        if(k.isEmpty()||m.isEmpty()){
+            String msg="Live code-generation provider not configured. Open Settings to enter a session-only API key and model, or edit code manually.";
+            if(codeStatusLabel!=null)codeStatusLabel.setText(msg);
+            output.setText(msg);return;
+        }
+        if(!PrivacyPolicy.cloudTextAllowed(sv.cleanedSource)){
+            String msg="Private or credential-like request blocked.";
+            if(codeStatusLabel!=null)codeStatusLabel.setText(msg);
+            output.setText(msg);return;
+        }
+        boolean gem=provider.getSelectedItemPosition()==0;
+        String providerLabel=gem?"Gemini API":"OpenAI API";
+        String targetLang=selectedCodeLanguage();
+        new AlertDialog.Builder(this).setTitle("Review code-generation request")
+            .setMessage(CodeOutputFlow.reviewMessage(providerLabel,m,targetLang,sv.cleanedSource))
+            .setNegativeButton("Cancel",(d,w)->{if(codeStatusLabel!=null)codeStatusLabel.setText("Code request cancelled. Nothing sent.");})
+            .setPositiveButton("Generate code only",(d,w)->{
+                if(!busy&&!locked()&&!offlineOnly.isChecked()&&inputMode==LanguageOutputFlow.Mode.CODE_WORK){
+                    codeRetryUsed=false;
+                    lastCodeRequest=sv.cleanedSource;
+                    lastCodeLanguage=targetLang;
+                    lastCodeGemini=gem;
+                    runCodeGeneration(null,gem,k,m,sv.cleanedSource,targetLang);
+                }
+            }).show();
+    }
+    private void retryLastCodeRequest(){
+        if(busy||locked()||!codeRetryAllowed||codeRetryUsed||inputMode!=LanguageOutputFlow.Mode.CODE_WORK)return;
+        String k=key.getText().toString().trim(), m=model.getText().toString().trim();
+        if(k.isEmpty()||m.isEmpty()||offlineOnly.isChecked()){
+            toast("Provider not available for retry.");return;
+        }
+        codeRetryUsed=true;
+        codeRetryAllowed=false;
+        if(retryCodeButton!=null)retryCodeButton.setVisibility(View.GONE);
+        runCodeGeneration(null,lastCodeGemini,k,m,lastCodeRequest,lastCodeLanguage);
+    }
+    private void runSyntheticCodeFixture(){
+        if(busy||locked()||inputMode!=LanguageOutputFlow.Mode.CODE_WORK)return;
+        String req=codeRequestBox==null?"":codeRequestBox.getText().toString();
+        String targetLang=selectedCodeLanguage();
+        CodeOutputFlow.CodeResult fx=CodeOutputFlow.syntheticFixture(req,targetLang);
+        if(!fx.ok){
+            clearCodeOutput();
+            codeRetryAllowed=false;
+            if(retryCodeButton!=null)retryCodeButton.setVisibility(View.GONE);
+            if(codeStatusLabel!=null)codeStatusLabel.setText(fx.error);
+            output.setText(fx.error);return;
+        }
+        String json=CodeOutputFlow.toJsonPayload(fx.filename,fx.language,fx.source,fx.explanation);
+        AiTransport mock=AiClient.syntheticFixtureTransport(true,json);
+        runCodeGeneration(mock,true,"fixture-only-no-key","gemini-3.1-flash-lite",req.trim(),targetLang);
+    }
+    private void runCodeGeneration(AiTransport transport,boolean gem,String k,String m,String requestText,String targetLang){
+        final long reqToken=++codeRequestToken;
+        final java.util.concurrent.atomic.AtomicBoolean cancelFlag=new java.util.concurrent.atomic.AtomicBoolean(false);
+        aiCancelled=cancelFlag;
+        busy=true;
+        codeRetryAllowed=false;
+        if(generateCodeButton!=null)generateCodeButton.setEnabled(false);
+        if(retryCodeButton!=null)retryCodeButton.setVisibility(View.GONE);
+        if(cancelAiButton!=null)cancelAiButton.setVisibility(View.VISIBLE);
+        if(codeStatusLabel!=null)codeStatusLabel.setText(transport==null?"Waiting for code-generation provider…":"Running synthetic code fixture (NOT live AI)…");
+        network.submit(()->{
+            CodeOutputFlow.CodeResult res=transport==null
+                ?AiClient.askCodeOnly(gem,k,m,requestText,targetLang,codeRequestToken,reqToken,cancelFlag,AiClient.DEFAULT_TIMEOUT_MS)
+                :AiClient.askCodeOnlyWithTransport(transport,gem,k,m,requestText,targetLang,codeRequestToken,reqToken,cancelFlag,AiClient.DEFAULT_TIMEOUT_MS);
+            runOnUiThread(()->{
+                if(isDestroyed()||BuddyToolRouter.isStale(reqToken,codeRequestToken))return;
+                busy=false;
+                if(generateCodeButton!=null)generateCodeButton.setEnabled(true);
+                if(cancelAiButton!=null)cancelAiButton.setVisibility(View.GONE);
+                if(cancelFlag.get()||locked()){
+                    clearCodeOutput();
+                    if(codeStatusLabel!=null)codeStatusLabel.setText("Code request cancelled or device locked.");
+                    return;
+                }
+                if(!res.ok){
+                    clearCodeOutput();
+                    boolean canRetry=transport==null&&res.recovery.retryable&&!codeRetryUsed;
+                    codeRetryAllowed=canRetry;
+                    if(retryCodeButton!=null)retryCodeButton.setVisibility(canRetry?View.VISIBLE:View.GONE);
+                    if(codeStatusLabel!=null)codeStatusLabel.setText("Unavailable / rejected ("+res.recovery.category+"): "+res.error);
+                    output.setText("Code output NOT accepted: "+res.error);
+                    return;
+                }
+                if(codeFilenameBox!=null)codeFilenameBox.setText(res.filename);
+                if(codeSourceBox!=null)codeSourceBox.setText(res.source);
+                if(codeExplanationLabel!=null)codeExplanationLabel.setText(res.explanation);
+                String tag=res.synthetic?"[SYNTHETIC FIXTURE • NOT LIVE AI] ":"[Provider code output • review before copy/export] ";
+                if(codeStatusLabel!=null)codeStatusLabel.setText(tag+res.language+" • "+res.filename+" ("+res.plan.byteLength()+" bytes). Not executed automatically.");
+                output.setText("Code preview ready (no command, tool, or auto-run executed).");
+            });
+        });
+    }
+    private void copyReviewedCode(){
+        if(locked()||codeSourceBox==null)return;
+        String src=codeSourceBox.getText().toString();
+        String fn=codeFilenameBox==null?"":codeFilenameBox.getText().toString().trim();
+        if(src.trim().isEmpty()){toast("No source code to copy.");return;}
+        try{CodeExport.prepare(fn.isEmpty()?"snippet.txt":fn,src);}
+        catch(IllegalArgumentException e){toast(e.getMessage());return;}
+        new AlertDialog.Builder(this).setTitle("Copy reviewed source code?")
+            .setMessage("Filename: "+(fn.isEmpty()?"(unspecified)":fn)+"\nLength: "+src.length()+" chars\n\nCode is NOT executed by Buddy.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Copy",(d,w)->{
+                if(locked())return;
+                ClipboardManager clip=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(clip!=null){clip.setPrimaryClip(ClipData.newPlainText("Buddy code",src));toast("Copied reviewed code.");}
+                else toast("Clipboard unavailable.");
+            }).show();
+    }
+    private void exportReviewedCode(){
+        if(locked()||codeSourceBox==null||codeFilenameBox==null)return;
+        String fn=codeFilenameBox.getText().toString().trim();
+        String src=codeSourceBox.getText().toString();
+        if(fn.isEmpty()||src.trim().isEmpty()){toast("Generate or enter both filename and source code first.");return;}
+        showCodeExportDialog(fn,src,"Review exact filename and code before saving via SAF (read-back SHA-256/name/size/UTF-8 verified; never executed).");
     }
     private void reviewEnglishTranslation(){
         if(busy||locked()||inputMode!=LanguageOutputFlow.Mode.WRITE_PROPER_ENGLISH)return;
@@ -1285,8 +1529,15 @@ public final class MainActivity extends Activity {
         if(!LanguageOutputFlow.allowsToolDispatch(inputMode)){
             LanguageOutputFlow.SourceValidation sv=LanguageOutputFlow.validateSource(p,-1f,false);
             if(!sv.ok){
-                if(englishStatusLabel!=null)englishStatusLabel.setText(sv.error);
+                if(inputMode==LanguageOutputFlow.Mode.CODE_WORK&&codeStatusLabel!=null)codeStatusLabel.setText(sv.error);
+                else if(englishStatusLabel!=null)englishStatusLabel.setText(sv.error);
                 toast(sv.error);return;
+            }
+            if(inputMode==LanguageOutputFlow.Mode.CODE_WORK){
+                if(codeRequestBox!=null)codeRequestBox.setText(sv.cleanedSource);
+                if(codeStatusLabel!=null)codeStatusLabel.setText("Stored as plain code request (no command or tool dispatched).");
+                output.setText("Code request captured (no action run).");
+                return;
             }
             if(sourceTranscriptBox!=null)sourceTranscriptBox.setText(sv.cleanedSource);
             if(englishStatusLabel!=null)englishStatusLabel.setText("Stored as plain source text (no command or tool dispatched).");
@@ -1330,11 +1581,16 @@ public final class MainActivity extends Activity {
     private void cancelAiRequest(){
         ++aiRequestToken;
         ++translationRequestToken;
+        ++codeRequestToken;
+        codeRetryAllowed=false;
         if(aiCancelled!=null)aiCancelled.set(true);
         busy=false;
         if(send!=null)send.setEnabled(true);
         if(translateEnglishButton!=null)translateEnglishButton.setEnabled(true);
+        if(generateCodeButton!=null)generateCodeButton.setEnabled(true);
+        if(retryCodeButton!=null)retryCodeButton.setVisibility(View.GONE);
         if(cancelAiButton!=null)cancelAiButton.setVisibility(View.GONE);
+        clearCodeOutput();
         lastReply="";
         if(speak!=null)speak.setEnabled(false);
         if(tts!=null)tts.stop();
@@ -1595,6 +1851,7 @@ public final class MainActivity extends Activity {
         ++aiRequestToken;
         ++shareRequestToken;
         ++translationRequestToken;
+        ++codeRequestToken;
         if(aiCancelled!=null)aiCancelled.set(true);
         if(mediaCancelled!=null)mediaCancelled.set(true);
         if(!isChangingConfigurations()){

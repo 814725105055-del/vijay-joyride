@@ -76,12 +76,14 @@ public final class MediaExportUiTest extends Instrumentation {
                 Button reminderBtn = findButton(decor, "Local reminder (opt-in)");
                 Button aiFixtureBtn = findButton(decor, "Test AI tool flow (synthetic • not live AI)");
                 Button cancelAiBtn = findButton(decor, "Cancel AI request");
+                Button codeModeBtn = findButton(decor, "Code work (multi-language • review & SAF export)");
                 check("MainActivity exposes Export code file button", codeBtn != null && codeBtn.isEnabled());
                 check("MainActivity exposes Share file SAF button", shareBtn != null && shareBtn.isEnabled());
                 check("MainActivity exposes Trim & mute video button", videoBtn != null && videoBtn.isEnabled());
                 check("MainActivity exposes Local notes button", notesBtn != null && notesBtn.isEnabled());
                 check("MainActivity exposes Local reminder button", reminderBtn != null && reminderBtn.isEnabled());
                 check("MainActivity exposes synthetic AI tool fixture button", aiFixtureBtn != null && aiFixtureBtn.isEnabled());
+                check("MainActivity exposes Code work mode radio button", codeModeBtn != null && codeModeBtn.isEnabled());
                 check("Cancel video export hidden when idle", cancelBtn != null && cancelBtn.getVisibility() != View.VISIBLE);
                 check("Cancel AI request hidden when idle", cancelAiBtn != null && cancelAiBtn.getVisibility() != View.VISIBLE);
             });

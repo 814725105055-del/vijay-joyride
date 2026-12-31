@@ -16,12 +16,17 @@ final class MediaTrimSpec {
     final long endMs;
     final boolean muteAudio;
     final String outputFileName;
+    final MediaPixelTransform.Layout layout;
+    final boolean moodyGreen;
+    final String caption;
+    boolean enhanced(){return MediaPixelTransform.enhanced(layout,moodyGreen,caption);}
 
-    private MediaTrimSpec(long startMs, long endMs, boolean muteAudio, String outputFileName) {
+    private MediaTrimSpec(long startMs, long endMs, boolean muteAudio, String outputFileName, MediaPixelTransform.Layout layout, boolean moodyGreen, String caption) {
         this.startMs = startMs;
         this.endMs = endMs;
         this.muteAudio = muteAudio;
         this.outputFileName = outputFileName;
+        this.layout=layout;this.moodyGreen=moodyGreen;this.caption=caption;
     }
 
     long durationMs() { return endMs - startMs; }
@@ -29,6 +34,13 @@ final class MediaTrimSpec {
     long endUs() { return endMs * 1000L; }
 
     static MediaTrimSpec of(long startMs, long endMs, boolean muteAudio, String outputFileName, String inputFileName) {
+        return of(startMs,endMs,muteAudio,outputFileName,inputFileName,MediaPixelTransform.Layout.ORIGINAL,false,"");
+    }
+    static MediaTrimSpec of(long startMs,long endMs,boolean muteAudio,String outputFileName,String inputFileName,
+                            MediaPixelTransform.Layout layout,boolean grade,String caption){
+        if(layout==null)throw new IllegalArgumentException("Select an output layout.");
+        caption=MediaPixelTransform.caption(caption);
+        if(endMs>24L*60*60*1000)throw new IllegalArgumentException("Trim timestamps exceed 24 hours.");
         if (startMs < 0) throw new IllegalArgumentException("Start time cannot be negative.");
         if (endMs <= startMs) throw new IllegalArgumentException("End time must be greater than start time.");
         long duration = endMs - startMs;
@@ -48,6 +60,8 @@ final class MediaTrimSpec {
         if (inputFileName != null && name.equalsIgnoreCase(inputFileName.trim())) {
             throw new IllegalArgumentException("Output filename must differ from the original input file.");
         }
-        return new MediaTrimSpec(startMs, endMs, muteAudio, name);
+        if(MediaPixelTransform.enhanced(layout,grade,caption)&&duration>MediaPixelTransform.MAX_ENHANCED_MS)
+            throw new IllegalArgumentException("Enhanced edit is limited to 60 seconds.");
+        return new MediaTrimSpec(startMs, endMs, muteAudio, name,layout,grade,caption);
     }
 }

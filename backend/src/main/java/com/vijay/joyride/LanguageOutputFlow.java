@@ -20,7 +20,8 @@ final class LanguageOutputFlow {
     enum Mode {
         COMMAND("Command"),
         DICTATE_SOURCE("Dictate source"),
-        WRITE_PROPER_ENGLISH("Write proper English");
+        WRITE_PROPER_ENGLISH("Write proper English"),
+        CODE_WORK("Code work");
 
         final String label;
         Mode(String label) { this.label = label; }

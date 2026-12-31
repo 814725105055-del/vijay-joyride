@@ -49,7 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    @Override public void onCreate(Bundle args){super.onCreate(args);start();}
+    private boolean nativeMedia;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -445,6 +446,7 @@ public final class LaunchRegression extends Instrumentation {
         main(()->{BuddyListenService.engines=BuddyListenService.ANDROID_ENGINES;return null;});
     }
     @Override public void onStart(){
+        if(nativeMedia){NativeMediaRegression.run(this);return;}
         Bundle result=new Bundle();
         try{scenario();result.putString("stream","SYNTHETIC REGRESSIONS PASSED: "+passed+" (not ASR, not physical)\n");finish(-1,result);}
         catch(Throwable t){result.putString("stream","SYNTHETIC REGRESSION FAILED: "+t+"\n");finish(0,result);}

@@ -5,11 +5,11 @@ The beta's display label and accessibility entry distinguish it from B21.1.
 Only one Buddy listener should be enabled at a time; never disable Gemini or
 banking protections.
 
-The B23 GitHub workflow builds the pinned prior stable-beta source
-(3883a87b892f4c7e70c77acc9e044a31c1a4a43e, version 28) as an upgrade seed
-and version 29 as a candidate. It tests both with the same runner debug certificate, checks the
+The B24 GitHub workflow builds the pinned prior stable-beta source
+(9900d78fa0b932e4735755297b8a38ce29d0ee61, version 29) as an upgrade seed
+and version 30 as a candidate. It tests both with the same runner debug certificate, checks the
 actual B21.1 APK's coexistence, and tests preservation of a harmless preference
-and a marker across version 28 -> 29. Those runner artifacts are CI-only;
+and a marker across version 29 -> 30. Those runner artifacts are CI-only;
 their certificate is not the long-term delivery certificate.
 
 Delivery is signed outside the repository with the dedicated private Buddy

@@ -37,6 +37,13 @@ final class AiClient {
         + "Return ONLY one JSON object: "
         + "{\"english_text\":\"proper English\",\"source_detected\":\"Tamil|Tanglish|English|Telugu\",\"notes\":\"optional short note\"}.";
 
+    private static final String CODE_RULES =
+        "You are Buddy in CODE_WORK mode. Write clean, safe source code in the requested supported language ONLY. "
+        + "Do NOT include any tool_call, command, shell execution instruction, credentials, or private keys. "
+        + "Use a simple filename with matching extension (no paths). "
+        + "Return ONLY one JSON object: "
+        + "{\"filename\":\"example.py\",\"language\":\"Python\",\"source\":\"...\",\"explanation\":\"short note\"}.";
+
     private static final AiTransport HTTPS_TRANSPORT = new AiTransport() {
         @Override
         public HttpReply postJson(
@@ -48,12 +55,13 @@ final class AiClient {
             AtomicBoolean cancelled
         ) throws IOException {
             if (cancelled != null && cancelled.get()) throw new IOException("AI request cancelled.");
-            if (deadlineMs > 0 && System.currentTimeMillis() > deadlineMs) throw new IOException("AI request timed out.");
+            int readTimeoutMs = ProviderRecovery.boundedReadTimeoutMs(deadlineMs, System.currentTimeMillis());
+            if (deadlineMs > 0 && readTimeoutMs <= 0) throw new IOException("AI request timed out.");
             HttpsURLConnection c = (HttpsURLConnection) new URL(endpoint).openConnection();
             try {
                 c.setInstanceFollowRedirects(false);
-                c.setConnectTimeout(15000);
-                c.setReadTimeout(60000);
+                c.setConnectTimeout(ProviderRecovery.CONNECT_TIMEOUT_MS);
+                c.setReadTimeout(readTimeoutMs);
                 c.setRequestMethod("POST");
                 c.setDoOutput(true);
                 c.setRequestProperty("Content-Type", "application/json");
@@ -71,7 +79,7 @@ final class AiClient {
                     while ((n = in.read(buf)) != -1) {
                         if (cancelled != null && cancelled.get()) throw new IOException("AI request cancelled.");
                         if (deadlineMs > 0 && System.currentTimeMillis() > deadlineMs) throw new IOException("AI request timed out.");
-                        if (out.size() + n > MAX_ENVELOPE_BYTES) throw new IOException("Response too large.");
+                        if (out.size() + n > ProviderRecovery.MAX_ENVELOPE_BYTES) throw new IOException("Response too large.");
                         out.write(buf, 0, n);
                     }
                     return new HttpReply(status, new String(out.toByteArray(), StandardCharsets.UTF_8), false);
@@ -160,11 +168,8 @@ final class AiClient {
         try {
             http = transport.postJson(endpoint, authHeader, authValue, payload, deadlineMs, cancelled);
         } catch (IOException e) {
-            String msg = e.getMessage();
-            if (msg != null && (msg.startsWith("Provider HTTP") || msg.contains("cancelled") || msg.contains("timed out"))) {
-                return AiResponseDecoder.DecodedResponse.failure(msg, false);
-            }
-            return AiResponseDecoder.DecodedResponse.failure("Network or provider request failed.", false);
+            ProviderRecovery.RecoveryDecision rec = ProviderRecovery.classifyException(e, key);
+            return AiResponseDecoder.DecodedResponse.failure(rec.userMessage, false);
         } catch (RuntimeException e) {
             return AiResponseDecoder.DecodedResponse.failure("AI transport error.", false);
         }
@@ -179,15 +184,19 @@ final class AiClient {
             return AiResponseDecoder.DecodedResponse.failure("Stale AI response discarded.", http.synthetic);
         }
         if (http.statusCode != 200) {
-            return AiResponseDecoder.DecodedResponse.failure(
-                "Provider HTTP " + http.statusCode + " — check key, billing, model and quota.", http.synthetic);
+            ProviderRecovery.RecoveryDecision rec = ProviderRecovery.classifyHttp(http.statusCode, key);
+            return AiResponseDecoder.DecodedResponse.failure(rec.userMessage, http.synthetic);
+        }
+        if (!ProviderRecovery.withinResponseByteLimit(http.body)) {
+            return AiResponseDecoder.DecodedResponse.failure("Response exceeded the 2 MB safety limit.", http.synthetic);
         }
 
         String innerText;
         try {
             innerText = extractEnvelopeText(gemini, http.body);
         } catch (StrictJsonParser.JsonException e) {
-            return AiResponseDecoder.DecodedResponse.failure("Malformed provider envelope: " + e.getMessage(), http.synthetic);
+            return AiResponseDecoder.DecodedResponse.failure(
+                ProviderRecovery.sanitize("Malformed provider envelope: " + e.getMessage(), key), http.synthetic);
         }
         return AiResponseDecoder.decodeResponse(innerText, currentToken, requestToken, seenCallIds, http.synthetic);
     }
@@ -327,11 +336,8 @@ final class AiClient {
         try {
             http = transport.postJson(endpoint, authHeader, authValue, payload, deadlineMs, cancelled);
         } catch (IOException e) {
-            String msg = e.getMessage();
-            if (msg != null && (msg.startsWith("Provider HTTP") || msg.contains("cancelled") || msg.contains("timed out"))) {
-                return LanguageOutputFlow.EnglishResult.failure(msg, false, true);
-            }
-            return LanguageOutputFlow.EnglishResult.failure("Translation provider unavailable (network error).", false, true);
+            ProviderRecovery.RecoveryDecision rec = ProviderRecovery.classifyException(e, key);
+            return LanguageOutputFlow.EnglishResult.failure(rec.userMessage, false, true);
         } catch (RuntimeException e) {
             return LanguageOutputFlow.EnglishResult.failure("Translation transport error.", false, true);
         }
@@ -346,19 +352,196 @@ final class AiClient {
             return LanguageOutputFlow.EnglishResult.failure("Stale translation response discarded.", http.synthetic, false);
         }
         if (http.statusCode != 200) {
-            return LanguageOutputFlow.EnglishResult.failure(
-                "Provider HTTP " + http.statusCode + " — translation unavailable. Edit manually.", http.synthetic, true);
+            ProviderRecovery.RecoveryDecision rec = ProviderRecovery.classifyHttp(http.statusCode, key);
+            return LanguageOutputFlow.EnglishResult.failure(rec.userMessage, http.synthetic, true);
+        }
+        if (!ProviderRecovery.withinResponseByteLimit(http.body)) {
+            return LanguageOutputFlow.EnglishResult.failure("Response exceeded the 2 MB safety limit.", http.synthetic, false);
         }
 
         String innerText;
         try {
             innerText = extractEnvelopeText(gemini, http.body);
         } catch (StrictJsonParser.JsonException e) {
-            return LanguageOutputFlow.EnglishResult.failure("Malformed provider envelope: " + e.getMessage(), http.synthetic, false);
+            return LanguageOutputFlow.EnglishResult.failure(
+                ProviderRecovery.sanitize("Malformed provider envelope: " + e.getMessage(), key), http.synthetic, false);
         }
         return LanguageOutputFlow.decodeEnglishResponse(
             innerText, sv.cleanedSource, currentToken, requestToken, http.synthetic
         );
+    }
+
+    /**
+     * Multi-language code generation request over the real HTTPS transport.
+     * Strict JSON schema (filename, language, source, explanation ONLY); no tool_call.
+     */
+    static CodeOutputFlow.CodeResult askCodeOnly(
+        boolean gemini,
+        String key,
+        String model,
+        String requestText,
+        String targetLanguage,
+        long currentToken,
+        long requestToken,
+        AtomicBoolean cancelled,
+        long timeoutMs
+    ) {
+        return askCodeOnlyWithTransport(
+            HTTPS_TRANSPORT, gemini, key, model, requestText, targetLanguage,
+            currentToken, requestToken, cancelled, timeoutMs
+        );
+    }
+
+    /** Testable CODE_WORK request entry point accepting an injectable AiTransport. */
+    static CodeOutputFlow.CodeResult askCodeOnlyWithTransport(
+        AiTransport transport,
+        boolean gemini,
+        String key,
+        String model,
+        String requestText,
+        String targetLanguage,
+        long currentToken,
+        long requestToken,
+        AtomicBoolean cancelled,
+        long timeoutMs
+    ) {
+        if (transport == null) {
+            return CodeOutputFlow.CodeResult.failure(
+                "AI transport unavailable.",
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.UNAVAILABLE, "AI transport unavailable.", key),
+                false, true
+            );
+        }
+        if (cancelled != null && cancelled.get()) {
+            return CodeOutputFlow.CodeResult.failure(
+                "Code request cancelled.",
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.CANCELLED, "Code request cancelled.", key),
+                false, false
+            );
+        }
+        if (BuddyToolRouter.isStale(requestToken, currentToken)) {
+            return CodeOutputFlow.CodeResult.failure(
+                "Stale code request discarded.",
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.STALE, "Stale code request discarded.", key),
+                false, false
+            );
+        }
+        LanguageOutputFlow.SourceValidation sv = CodeOutputFlow.validateRequest(requestText, -1f, false);
+        if (!sv.ok) {
+            return CodeOutputFlow.CodeResult.failure(
+                sv.error,
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.SAFETY_BLOCKED, sv.error, key),
+                false, false
+            );
+        }
+        if (!PrivacyPolicy.cloudTextAllowed(sv.cleanedSource)) {
+            return CodeOutputFlow.CodeResult.failure(
+                "Private or invalid request blocked.",
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.SAFETY_BLOCKED, "Private or invalid request blocked.", key),
+                false, false
+            );
+        }
+        if (key == null || key.trim().isEmpty()) {
+            String msg = "No API key configured for this session. Edit code manually or configure a provider in Settings.";
+            return CodeOutputFlow.CodeResult.failure(
+                msg, ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.UNAVAILABLE, msg, key),
+                false, true
+            );
+        }
+        if (model == null || !model.matches("[A-Za-z0-9._-]{1,100}")) {
+            String msg = "Invalid model ID.";
+            return CodeOutputFlow.CodeResult.failure(
+                msg, ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.UNAVAILABLE, msg, key),
+                false, false
+            );
+        }
+        String canonicalLang = CodeOutputFlow.canonicalLanguage(targetLanguage);
+        if (canonicalLang.isEmpty()) canonicalLang = "Python";
+        String rules = CODE_RULES + " Requested language: " + canonicalLang
+            + " (default extension ." + CodeExport.defaultExtensionForLanguage(canonicalLang) + ").";
+        String endpoint;
+        String authHeader;
+        String authValue;
+        String payload;
+        if (gemini) {
+            endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent";
+            authHeader = "x-goog-api-key";
+            authValue = key;
+            payload = "{\"system_instruction\":{\"parts\":[{\"text\":" + StrictJsonParser.quote(rules) + "}]},"
+                + "\"contents\":[{\"parts\":[{\"text\":" + StrictJsonParser.quote(sv.cleanedSource) + "}]}],"
+                + "\"generationConfig\":{\"responseMimeType\":\"application/json\"}}";
+        } else {
+            endpoint = "https://api.openai.com/v1/responses";
+            authHeader = "Authorization";
+            authValue = "Bearer " + key;
+            payload = "{\"model\":" + StrictJsonParser.quote(model)
+                + ",\"instructions\":" + StrictJsonParser.quote(rules)
+                + ",\"input\":[{\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
+                + StrictJsonParser.quote(sv.cleanedSource) + "}]}]"
+                + ",\"store\":false,\"max_output_tokens\":2000"
+                + ",\"text\":{\"format\":{\"type\":\"json_object\"}}}";
+        }
+
+        long deadlineMs = System.currentTimeMillis() + Math.min(ProviderRecovery.MAX_READ_TIMEOUT_MS, Math.max(1000L, timeoutMs));
+        AiTransport.HttpReply http;
+        try {
+            http = transport.postJson(endpoint, authHeader, authValue, payload, deadlineMs, cancelled);
+        } catch (IOException e) {
+            ProviderRecovery.RecoveryDecision rec = ProviderRecovery.classifyException(e, key);
+            return CodeOutputFlow.CodeResult.failure(rec.userMessage, rec, false, true);
+        } catch (RuntimeException e) {
+            String msg = ProviderRecovery.sanitize("Code transport error.", key);
+            return CodeOutputFlow.CodeResult.failure(
+                msg, ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.NETWORK, msg, key),
+                false, true
+            );
+        }
+
+        if (cancelled != null && cancelled.get()) {
+            return CodeOutputFlow.CodeResult.failure(
+                "Code request cancelled.",
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.CANCELLED, "Code request cancelled.", key),
+                http.synthetic, false
+            );
+        }
+        if (System.currentTimeMillis() > deadlineMs) {
+            ProviderRecovery.RecoveryDecision rec = new ProviderRecovery.RecoveryDecision(
+                ProviderRecovery.ErrorCategory.TIMEOUT,
+                "Provider request timed out. You may explicitly retry once.",
+                true, ProviderRecovery.MAX_EXPLICIT_RETRIES, 2_000L
+            );
+            return CodeOutputFlow.CodeResult.failure(rec.userMessage, rec, http.synthetic, true);
+        }
+        if (BuddyToolRouter.isStale(requestToken, currentToken)) {
+            return CodeOutputFlow.CodeResult.failure(
+                "Stale code response discarded.",
+                ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.STALE, "Stale code response discarded.", key),
+                http.synthetic, false
+            );
+        }
+        if (http.statusCode != 200) {
+            ProviderRecovery.RecoveryDecision rec = ProviderRecovery.classifyHttp(http.statusCode, key);
+            return CodeOutputFlow.CodeResult.failure(rec.userMessage, rec, http.synthetic, true);
+        }
+        if (!ProviderRecovery.withinResponseByteLimit(http.body)) {
+            String msg = "Provider response exceeded the 2 MB safety limit.";
+            return CodeOutputFlow.CodeResult.failure(
+                msg, ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.OVERSIZED, msg, key),
+                http.synthetic, false
+            );
+        }
+
+        String innerText;
+        try {
+            innerText = extractEnvelopeText(gemini, http.body);
+        } catch (StrictJsonParser.JsonException e) {
+            String msg = ProviderRecovery.sanitize("Malformed provider envelope: " + e.getMessage(), key);
+            return CodeOutputFlow.CodeResult.failure(
+                msg, ProviderRecovery.nonRetryable(ProviderRecovery.ErrorCategory.MALFORMED, msg, key),
+                http.synthetic, false
+            );
+        }
+        return CodeOutputFlow.decodeCodeResponse(innerText, currentToken, requestToken, http.synthetic, key);
     }
 
     /** Synthetic offline fixture transport for deterministic testing (NOT live AI). */

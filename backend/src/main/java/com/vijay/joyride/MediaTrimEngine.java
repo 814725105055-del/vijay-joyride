@@ -98,6 +98,7 @@ final class MediaTrimEngine {
         int outVideoTrack = -1;
         int encodedFrames = 0;
         long lastOutPtsUs = 0;
+        MediaPixelTransform.Plan pixelPlan=null;
         try {
             extractor.setDataSource(context, inputUri, null);
             int videoTrack = findTrack(extractor, "video/");
@@ -110,6 +111,17 @@ final class MediaTrimEngine {
                 ? inFormat.getInteger(MediaFormat.KEY_FRAME_RATE) : DEFAULT_FPS;
             if (!MediaExportHelper.isSupportedCodecAndDimensions(mime, width, height, fps)) {
                 return new Report(false, 0, 0, -1, "Unsupported video codec, odd dimensions, resolution, or frame rate.");
+            }
+            int rotation=inFormat.containsKey(MediaFormat.KEY_ROTATION)?inFormat.getInteger(MediaFormat.KEY_ROTATION):0;
+            int colorTransfer=inFormat.containsKey(MediaFormat.KEY_COLOR_TRANSFER)?inFormat.getInteger(MediaFormat.KEY_COLOR_TRANSFER):0;
+            int colorRange=inFormat.containsKey(MediaFormat.KEY_COLOR_RANGE)?inFormat.getInteger(MediaFormat.KEY_COLOR_RANGE):0;
+            int outWidth=MediaPixelTransform.outputWidth(spec.layout,width),outHeight=MediaPixelTransform.outputHeight(spec.layout,height);
+            if(spec.enhanced()){
+                if(rotation!=0||colorTransfer==MediaFormat.COLOR_TRANSFER_ST2084||colorTransfer==MediaFormat.COLOR_TRANSFER_HLG||
+                   colorRange==MediaFormat.COLOR_RANGE_FULL)
+                    throw new IOException("Enhanced edit requires unrotated SDR limited-range video. Try trim/mute only.");
+                if(width>1920||height>1920||fps>30||outWidth>1280||outHeight>1280)
+                    throw new IOException("Enhanced edit requires <=1920 input dimension, <=30 fps and <=1280 output dimension.");
             }
             if (inFormat.containsKey(MediaFormat.KEY_DURATION)) {
                 long inDurUs = inFormat.getLong(MediaFormat.KEY_DURATION);
@@ -139,14 +151,20 @@ final class MediaTrimEngine {
                 return new Report(false, 0, 0, -1, "Device H.264 encoder does not advertise YUV420Flexible support.");
             }
             MediaCodecInfo.VideoCapabilities videoCaps = encCaps.getVideoCapabilities();
-            if (videoCaps != null && !videoCaps.isSizeSupported(width, height)) {
-                return new Report(false, 0, 0, -1, "Device H.264 encoder does not support " + width + "x" + height + ".");
+            if (videoCaps != null && !(spec.enhanced()?videoCaps.areSizeAndRateSupported(outWidth,outHeight,fps):videoCaps.isSizeSupported(outWidth,outHeight))) {
+                return new Report(false, 0, 0, -1, "Device H.264 encoder does not support " + outWidth + "x" + outHeight + " at " + fps + " fps.");
             }
 
-            MediaFormat outFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height);
+            MediaFormat outFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, outWidth, outHeight);
             outFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT,
                 MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            outFormat.setInteger(MediaFormat.KEY_BIT_RATE, DEFAULT_BITRATE);
+            if(spec.enhanced()){
+                outFormat.setInteger(MediaFormat.KEY_BIT_RATE,Math.min(DEFAULT_BITRATE,Math.max(600_000,outWidth*outHeight*fps/5)));
+                outFormat.setInteger(MediaFormat.KEY_COLOR_RANGE,MediaFormat.COLOR_RANGE_LIMITED);
+                if(inFormat.containsKey(MediaFormat.KEY_COLOR_STANDARD))
+                    outFormat.setInteger(MediaFormat.KEY_COLOR_STANDARD,inFormat.getInteger(MediaFormat.KEY_COLOR_STANDARD));
+                outFormat.setInteger(MediaFormat.KEY_COLOR_TRANSFER,MediaFormat.COLOR_TRANSFER_SDR_VIDEO);
+            }else outFormat.setInteger(MediaFormat.KEY_BIT_RATE, DEFAULT_BITRATE);
             outFormat.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             outFormat.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, DEFAULT_IFRAME_SEC);
             encoder.configure(outFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
@@ -156,6 +174,7 @@ final class MediaTrimEngine {
                 return new Report(false, 0, 0, -1, "Could not clear previous staging file.");
             }
             muxer = new MediaMuxer(outputFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            if(rotation==90||rotation==180||rotation==270)muxer.setOrientationHint(rotation);
 
             MediaCodec.BufferInfo decInfo = new MediaCodec.BufferInfo();
             MediaCodec.BufferInfo encInfo = new MediaCodec.BufferInfo();
@@ -224,9 +243,35 @@ final class MediaTrimEngine {
                                         }
                                     }
                                 }
-                                ByteBuffer dst = encoder.getInputBuffer(encInIdx);
-                                if (dst == null) throw new IOException("Encoder input buffer unavailable.");
-                                int written = copyYuv420ToBuffer(img, dst);
+                                int written;
+                                if(spec.enhanced()){
+                                    android.graphics.Rect rect=img.getCropRect();
+                                    if(rect==null)throw new IOException("Decoder supplied no visible crop rectangle.");
+                                    if(rect.left<0||rect.top<0||rect.right>img.getWidth()||rect.bottom>img.getHeight())
+                                        throw new IOException("Invalid decoder visible crop.");
+                                    if(pixelPlan==null)pixelPlan=MediaPixelTransform.plan(rect.left,rect.top,rect.width(),rect.height(),
+                                        outWidth,outHeight,spec.layout,spec.moodyGreen,spec.caption);
+                                    // Recompute only if codec changed the visible crop; avoid stale geometry.
+                                    else {
+                                        MediaPixelTransform.Plan fresh=MediaPixelTransform.plan(rect.left,rect.top,rect.width(),rect.height(),
+                                            outWidth,outHeight,spec.layout,spec.moodyGreen,spec.caption);
+                                        if(fresh.sx!=pixelPlan.sx||fresh.sy!=pixelPlan.sy||fresh.sw!=pixelPlan.sw||fresh.sh!=pixelPlan.sh||
+                                           fresh.dx!=pixelPlan.dx||fresh.dy!=pixelPlan.dy||fresh.dw!=pixelPlan.dw||fresh.dh!=pixelPlan.dh)
+                                            throw new IOException("Decoder changed visible crop mid-video. Export stopped.");
+                                    }
+                                    Image target=encoder.getInputImage(encInIdx);
+                                    if(target==null||target.getFormat()!=ImageFormat.YUV_420_888||
+                                       target.getWidth()<outWidth||target.getHeight()<outHeight||
+                                       target.getCropRect().left!=0||target.getCropRect().top!=0||target.getCropRect().width()<outWidth||target.getCropRect().height()<outHeight)
+                                        throw new IOException("Encoder does not expose compatible writable YUV planes.");
+                                    MediaPixelTransform.transform(pixelPlan,planes(img),planes(target),cancelled,deadlineMs);
+                                    written=outWidth*outHeight*3/2;
+                                    // The codec owns the input Image after queueInputBuffer; do not close/read it afterward.
+                                }else{
+                                    ByteBuffer dst = encoder.getInputBuffer(encInIdx);
+                                    if (dst == null) throw new IOException("Encoder input buffer unavailable.");
+                                    written=copyYuv420ToBuffer(img,dst);
+                                }
                                 long outPtsUs = Math.max(0L, decInfo.presentationTimeUs - startUs);
                                 encoder.queueInputBuffer(encInIdx, 0, written, outPtsUs, 0);
                             } finally {
@@ -274,7 +319,11 @@ final class MediaTrimEngine {
             muxerStarted = false;
             muxer.release();
             muxer = null;
-            return verifyOutput(outputFile, spec);
+            checkAbort(cancelled,deadlineMs);
+            Report verified=verifyOutput(outputFile,spec);
+            checkAbort(cancelled,deadlineMs);
+            if(!verified.ok)cleanupFile(outputFile);
+            return verified;
         } catch (Exception e) {
             cleanupFile(outputFile);
             return new Report(false, 0, encodedFrames, -1, e.getMessage() == null ? "Trim failed." : e.getMessage());
@@ -286,6 +335,14 @@ final class MediaTrimEngine {
         }
     }
 
+    private static MediaPixelTransform.Plane[] planes(Image image)throws IOException{
+        Image.Plane[] raw=image.getPlanes();
+        if(raw.length!=3)throw new IOException("Expected three YUV planes.");
+        MediaPixelTransform.Plane[] result=new MediaPixelTransform.Plane[3];
+        for(int i=0;i<3;i++)result[i]=new MediaPixelTransform.Plane(raw[i].getBuffer(),raw[i].getRowStride(),raw[i].getPixelStride());
+        return result;
+    }
+
     /** Independently opens an app-private staged MP4 with a fresh MediaExtractor. */
     static Report verifyOutput(File outputFile, MediaTrimSpec spec) {
         if (outputFile == null || !outputFile.isFile() || outputFile.length() == 0L) {
@@ -294,7 +351,10 @@ final class MediaTrimEngine {
         MediaExtractor probe = new MediaExtractor();
         try {
             probe.setDataSource(outputFile.getAbsolutePath());
-            return probeTrackAndTiming(probe, spec);
+            Report report=probeTrackAndTiming(probe,spec);
+            if(report.ok&&spec.enhanced()&&!decodeEnhancedFrame(null,null,outputFile.getAbsolutePath(),spec))
+                return new Report(false,report.durationUs,report.videoFrames,report.audioTracks,"Independent enhanced MP4 frame decode/dimensions failed.");
+            return report;
         } catch (IOException | RuntimeException e) {
             return new Report(false, 0, 0, -1, "Independent MP4 probe failed: " + e.getMessage());
         } finally {
@@ -310,12 +370,29 @@ final class MediaTrimEngine {
         MediaExtractor probe = new MediaExtractor();
         try {
             probe.setDataSource(context, uri, null);
-            return probeTrackAndTiming(probe, spec);
+            Report report=probeTrackAndTiming(probe,spec);
+            if(report.ok&&spec.enhanced()&&!decodeEnhancedFrame(context,uri,null,spec))
+                return new Report(false,report.durationUs,report.videoFrames,report.audioTracks,"Independent destination frame decode/dimensions failed.");
+            return report;
         } catch (IOException | RuntimeException e) {
             return new Report(false, 0, 0, -1, "Independent destination MP4 probe failed: " + e.getMessage());
         } finally {
             probe.release();
         }
+    }
+
+    private static boolean decodeEnhancedFrame(Context context,Uri uri,String path,MediaTrimSpec spec){
+        MediaMetadataRetriever retriever=new MediaMetadataRetriever();
+        android.graphics.Bitmap frame=null;
+        try{
+            if(path!=null)retriever.setDataSource(path);else retriever.setDataSource(context,uri);
+            frame=retriever.getFrameAtTime(spec.durationMs()*500L,MediaMetadataRetriever.OPTION_CLOSEST);
+            if(frame==null)return false;
+            if(spec.layout!=MediaPixelTransform.Layout.ORIGINAL)
+                return frame.getWidth()==MediaPixelTransform.VERTICAL_W&&frame.getHeight()==MediaPixelTransform.VERTICAL_H;
+            return frame.getWidth()>0&&frame.getHeight()>0;
+        }catch(RuntimeException error){return false;}
+        finally{if(frame!=null)frame.recycle();try{retriever.release();}catch(IOException|RuntimeException ignored){}}
     }
 
     private static Report probeTrackAndTiming(MediaExtractor probe, MediaTrimSpec spec) {
@@ -328,6 +405,11 @@ final class MediaTrimEngine {
             if (mime != null && mime.startsWith("video/")) {
                 videoTracks++;
                 videoIdx = i;
+                if(spec.layout!=MediaPixelTransform.Layout.ORIGINAL&&
+                    (!f.containsKey(MediaFormat.KEY_WIDTH)||!f.containsKey(MediaFormat.KEY_HEIGHT)||
+                     f.getInteger(MediaFormat.KEY_WIDTH)!=MediaPixelTransform.VERTICAL_W||
+                     f.getInteger(MediaFormat.KEY_HEIGHT)!=MediaPixelTransform.VERTICAL_H))
+                    return new Report(false,0,0,0,"Output track is not requested 288x512 vertical frame.");
                 if (f.containsKey(MediaFormat.KEY_DURATION)) durationUs = f.getLong(MediaFormat.KEY_DURATION);
             } else if (mime != null && mime.startsWith("audio/")) {
                 audioTracks++;

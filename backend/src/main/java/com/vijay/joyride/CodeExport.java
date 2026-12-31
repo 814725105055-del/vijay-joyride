@@ -55,6 +55,7 @@ final class CodeExport {
         m.put("h", new LangInfo("text/x-chdr", "C/C++ Header"));
         m.put("cpp", new LangInfo("text/x-c++src", "C++"));
         m.put("hpp", new LangInfo("text/x-c++hdr", "C++ Header"));
+        m.put("cs", new LangInfo("text/plain", "C#"));
         m.put("go", new LangInfo("text/plain", "Go"));
         m.put("rs", new LangInfo("text/plain", "Rust"));
         m.put("sh", new LangInfo("text/x-sh", "Shell"));
@@ -138,6 +139,26 @@ final class CodeExport {
 
     static String[] supportedExtensions() {
         return EXTENSIONS.keySet().toArray(new String[0]);
+    }
+
+    static String languageLabelForExtension(String ext) {
+        if (ext == null) return null;
+        LangInfo info = EXTENSIONS.get(ext.toLowerCase(Locale.ROOT).trim());
+        return info == null ? null : info.label;
+    }
+
+    static String[] supportedLanguageLabels() {
+        java.util.LinkedHashSet<String> labels = new java.util.LinkedHashSet<>();
+        for (LangInfo info : EXTENSIONS.values()) labels.add(info.label);
+        return labels.toArray(new String[0]);
+    }
+
+    static String defaultExtensionForLanguage(String label) {
+        if (label == null) return "txt";
+        for (Map.Entry<String, LangInfo> e : EXTENSIONS.entrySet()) {
+            if (e.getValue().label.equalsIgnoreCase(label.trim())) return e.getKey();
+        }
+        return "txt";
     }
 
     /** Validate filename and source without writing anything to disk. */

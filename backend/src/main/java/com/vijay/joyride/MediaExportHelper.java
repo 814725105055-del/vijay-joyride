@@ -64,6 +64,28 @@ final class MediaExportHelper {
 
     private MediaExportHelper() {}
 
+    /** Read-only bounded fingerprint; never closes or opens any writable destination. */
+    static String inputFingerprint(InputStream stream,AtomicBoolean cancelled,long deadlineMs)throws IOException{
+        if(stream==null||cancelled==null)throw new IOException("Input stream unavailable.");
+        try(InputStream in=stream){
+            MessageDigest digest;
+            try{digest=MessageDigest.getInstance("SHA-256");}
+            catch(NoSuchAlgorithmException e){throw new IOException("SHA-256 unavailable.",e);}
+            byte[] buf=new byte[65536];long count=0;int n;
+            while((n=in.read(buf))>=0){
+                if(cancelled.get()||Thread.currentThread().isInterrupted()||System.currentTimeMillis()>deadlineMs)
+                    throw new IOException("Input verification cancelled or timed out.");
+                if(n==0)throw new IOException("Input stream stalled.");
+                count+=n;if(count>MAX_COPY_BYTES)throw new IOException("Original input exceeds 256 MB verification limit.");
+                digest.update(buf,0,n);
+            }
+            if(count==0||cancelled.get()||System.currentTimeMillis()>deadlineMs)throw new IOException("Empty, cancelled or timed-out input.");
+            StringBuilder hex=new StringBuilder(64);
+            for(byte b:digest.digest())hex.append(String.format(Locale.ROOT,"%02x",b&255));
+            return hex.toString();
+        }
+    }
+
     static boolean isDisplayNameKnown(String actual) {
         return actual != null && !actual.trim().isEmpty();
     }
