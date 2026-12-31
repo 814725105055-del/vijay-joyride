@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi,playbackDemo;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));playbackDemo=args!=null&&"true".equals(args.getString("playbackDemo"));start();}
+    private boolean nativeMedia,compatibility,safUi,youtubeDemo,dictationUi,playbackDemo,freeBaseline;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));dictationUi=args!=null&&"true".equals(args.getString("dictationUi"));playbackDemo=args!=null&&"true".equals(args.getString("playbackDemo"));freeBaseline=args!=null&&"true".equals(args.getString("freeBaseline"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -692,6 +692,53 @@ public final class LaunchRegression extends Instrumentation {
         String s=engineStatus();int i=s.lastIndexOf(" | frames ");
         return i<0?-1:Long.parseLong(s.substring(i+10));
     }
+    // Diagnostic instrumentation only: no production permissions or provider/account access.
+    private void freeEnvironment(String phase)throws Exception{
+        String airplane=shellText("settings get global airplane_mode_on");
+        String wifi=shellText("settings get global wifi_on");
+        String mobile=shellText("settings get global mobile_data");
+        String network=shellText("dumpsys connectivity | grep -E '^[[:space:]]*Active default network:'");
+        // Filter on-device before returning; never collect or log account identities.
+        String counts=shellText("dumpsys account | grep -E '^[[:space:]]*Accounts: [0-9]+[[:space:]]*$'");
+        if(!airplane.equals("1")||!wifi.equals("0")||!mobile.equals("0")||!network.equals("Active default network: none"))
+            throw new AssertionError("No-network state not established");
+        if(counts.isEmpty())throw new AssertionError("System account count unavailable");
+        int users=0;
+        for(String line:counts.split("\\n")){if(!line.trim().equals("Accounts: 0"))throw new AssertionError("Nonzero or unknown account count");users++;}
+        if(users!=1||!shellText("am get-current-user").equals("0"))throw new AssertionError("Expected one disposable user 0");
+        Bundle report=new Bundle();report.putString("stream","FREE ENV api="+Build.VERSION.SDK_INT+" phase="+phase+" airplane=1 wifi=0 mobileData=0 defaultNetwork=none accountCount=0\n");sendStatus(0,report);
+    }
+    private Activity freeOnboarding()throws Exception{
+        if(Build.VERSION.SDK_INT!=30&&Build.VERSION.SDK_INT!=31)throw new AssertionError("Expected API 30/31");
+        freeEnvironment("before-onboarding");
+        if(WelcomeActivity.completed(getTargetContext())||getTargetContext().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new AssertionError("Clean profile or no-mic precondition not met");
+        startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        clickText("Start");clickText("Use typing instead");
+        Instrumentation.ActivityMonitor monitor=addMonitor(MainActivity.class.getName(),null,false);
+        Activity activity;
+        try{clickText("Continue without cursor");activity=waitForMonitorWithTimeout(monitor,12000);}
+        finally{removeMonitor(monitor);}
+        if(activity==null)throw new AssertionError("Onboarded MainActivity not observed");
+        waitFor("clean explicit onboarding complete",()->WelcomeActivity.completed(getTargetContext())&&activity.hasWindowFocus());
+        if(getTargetContext().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)==android.content.pm.PackageManager.PERMISSION_GRANTED)
+            throw new AssertionError("Unexpected microphone permission");
+        Bundle report=new Bundle();report.putString("stream","FREE ONBOARD api="+Build.VERSION.SDK_INT+" cleanProfile=true typingSelected=true microphoneGranted=false\n");sendStatus(0,report);
+        return activity;
+    }
+    private void freeTypedCommand(Activity activity,String label)throws Exception{
+        // Overlay capture opens the normal optional online speech prompt. Decline it; use the command input instead.
+        clickText("Cancel");
+        waitFor("typed command activity focused after declining speech",activity::hasWindowFocus);
+        Field field=MainActivity.class.getDeclaredField("prompt");field.setAccessible(true);
+        EditText input=(EditText)field.get(activity);
+        main(()->{input.requestRectangleOnScreen(new android.graphics.Rect(0,0,input.getWidth(),input.getHeight()),true);return null;});
+        waitFor("actual command input visible",()->{android.graphics.Rect rect=new android.graphics.Rect();return input.isShown()&&input.getGlobalVisibleRect(rect)&&!rect.isEmpty();});
+        boolean typed=main(()->{Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,"click: "+label);
+            return input.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args)&&input.getText().toString().equals("click: "+label);});
+        if(!typed)throw new AssertionError("Visible command field did not accept typed test text");
+        clickVisibleReview("Send");
+    }
     private void runPlaybackDemo(){
         Bundle result=new Bundle();
         final String pkg="org.buddy.fixture.playback";
@@ -702,7 +749,7 @@ public final class LaunchRegression extends Instrumentation {
         };
         try{
             ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
-            Activity activity=startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            Activity activity=freeBaseline?freeOnboarding():startActivitySync(new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             waitFor("Buddy command activity focused",activity::hasWindowFocus);
             rebindAccessibility();
             main(()->{
@@ -721,17 +768,25 @@ public final class LaunchRegression extends Instrumentation {
             String[] states={"READY","PLAYING","PAUSED","RESUMED","STOPPED"};
             int[] androidStates={1,3,2,3,1};
             for(int step=0;step<labels.length;step++){
+                if(freeBaseline)freeEnvironment("before-step-"+(step+1));
                 final int ordinal=step+1;final String label=labels[step],state=states[step];
                 final String prefix="Engine "+state+" | accepted "+ordinal+" | state "+androidStates[step]+" | frames ";
                 android.graphics.Rect target=main(()->fixtureBounds(label));
                 if(target==null||target.isEmpty())throw new AssertionError("Fixture control not visible: "+label);
                 tapCursor(); // real overlay capture, not direct command injection into the action router
-                clickText("Listen"); // actual explicit online speech consent UI; recognizer is synthetic
-                waitFor("manual speech engine ready",()->fake.active&&activity.hasWindowFocus());
-                inject("click: "+label);
+                if(freeBaseline)freeTypedCommand(activity,label);
+                else{
+                    clickText("Listen"); // actual explicit online speech consent UI; recognizer is synthetic
+                    waitFor("manual speech engine ready",()->fake.active&&activity.hasWindowFocus());
+                    inject("click: "+label);
+                }
                 waitFor("actual one-action review",()->BuddyTaskStatus.current().phase()==BuddyTaskStatus.Phase.REVIEW);
                 check(label+" proposal did not execute",main(()->!pkg.equals(foreground())&&Session.pending==null));
                 main(()->{transitions.clear();record.accept("review start label="+label+" capture="+Session.fresh());return null;});
+                if(freeBaseline&&step==0){
+                    clickVisibleReview("Approve one action and return to app");clickText("Cancel");
+                    check("declined approval does not arm any action",main(()->Session.pending==null));
+                }
                 clickVisibleReview("Approve one action and return to app");
                 clickText("Arm action");
                 waitFor("returned to exact fixture with one pending action",()->pkg.equals(foreground())&&Session.pending!=null&&Session.pending.target.equals(label));
@@ -757,10 +812,16 @@ public final class LaunchRegression extends Instrumentation {
                 }else check(label+" independent Android engine state",main(()->engineStatus().startsWith(prefix)));
                 check(label+" exactly one accepted operation; no pending replay",main(()->engineStatus().startsWith(prefix)&&Session.pending==null));
                 Thread.sleep(450);
+                if(freeBaseline)freeEnvironment("after-step-"+ordinal);
             }
             Thread.sleep(1000);
             check("five independent accepted operations, audio stopped, no listener or replay",main(()->engineStatus().startsWith("Engine STOPPED | accepted 5 | state 1")&&Session.pending==null&&!fake.active&&BuddyListenService.instance==null));
-            result.putString("stream","PLAYBACK DEMO PASSED: "+passed+" (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)\n");finish(-1,result);
+            if(freeBaseline){
+                freeEnvironment("after-all");
+                check("no recognizer started, mic never granted, no provider key",main(()->fake.starts==0&&!fake.active&&getTargetContext().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)!=android.content.pm.PackageManager.PERMISSION_GRANTED&&((EditText)keyField.get(activity)).getText().length()==0));
+                result.putString("stream","FREE BASELINE PASSED: "+passed+" (API"+Build.VERSION.SDK_INT+", five approved typed UI clicks, actual local AudioTrack, no default network/accounts/API key/mic; no ASR)\n");
+            }else result.putString("stream","PLAYBACK DEMO PASSED: "+passed+" (five approved clicks, actual AudioTrack fixture and cursor, injected transcript; not ASR or third-party music)\n");
+            finish(-1,result);
         }catch(Throwable t){
             try{
                 String snapshot=main(()->"foreground="+foreground()+" pending="+(Session.pending!=null)+" capture="+Session.fresh()+" phase="+BuddyTaskStatus.current().phase()+" engine="+(pkg.equals(foreground())?engineStatus():"not fixture")+"\n"+String.join("\n",transitions));
@@ -771,7 +832,7 @@ public final class LaunchRegression extends Instrumentation {
         finally{try{main(()->{JoyControls.launchTraceObserver=null;JoyControls.launchWindowPackageObserver=null;MainActivity.manualEngines=BuddyListenService.ANDROID_ENGINES;return null;});}catch(Exception ignored){}}
     }
     @Override public void onStart(){
-        if(playbackDemo){runPlaybackDemo();return;}
+        if(playbackDemo||freeBaseline){runPlaybackDemo();return;}
         if(dictationUi){runDictationUi();return;}
         if(youtubeDemo){runYouTubeDemo();return;}
         if(nativeMedia){NativeMediaRegression.run(this);return;}
