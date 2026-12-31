@@ -27,7 +27,7 @@ adb exec-out run-as "$fixture" cat files/safdocs/b25_source.mp4 > saf-ui-evidenc
 adb exec-out run-as "$fixture" cat files/safdocs/b25_saved_crop.mp4 > saf-ui-evidence/b25_saved_crop.mp4
 adb exec-out run-as "$fixture" cat files/safdocs/b25_sample.py > saf-ui-evidence/b25_sample.py
 adb exec-out run-as "$fixture" cat files/saf-events.txt > saf-ui-evidence/saf-events.txt
-adb exec-out run-as "$fixture" ls files/safdocs > saf-ui-evidence/directory.txt
+adb exec-out run-as "$fixture" ls -1 files/safdocs > saf-ui-evidence/directory.txt
 test -s saf-ui-evidence/b25_source.mp4
 test -s saf-ui-evidence/b25_saved_crop.mp4
 test -s saf-ui-evidence/b25_sample.py
