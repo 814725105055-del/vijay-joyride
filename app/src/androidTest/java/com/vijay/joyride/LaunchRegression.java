@@ -693,6 +693,7 @@ public final class LaunchRegression extends Instrumentation {
         return i<0?-1:Long.parseLong(s.substring(i+10));
     }
     // Diagnostic instrumentation only: no production permissions or provider/account access.
+    private String safeFlag(String value){return value.equals("0")||value.equals("1")?value:value.isEmpty()?"missing":"unexpected";}
     private void freeEnvironment(String phase)throws Exception{
         String airplane=shellText("settings get global airplane_mode_on");
         String wifi=shellText("settings get global wifi_on");
@@ -700,8 +701,11 @@ public final class LaunchRegression extends Instrumentation {
         String network=shellText("dumpsys connectivity | grep -E '^[[:space:]]*Active default network:'");
         // Filter on-device before returning; never collect or log account identities.
         String counts=shellText("dumpsys account | grep -E '^[[:space:]]*Accounts: [0-9]+[[:space:]]*$'");
-        if(!airplane.equals("1")||!wifi.equals("0")||!mobile.equals("0")||!network.equals("Active default network: none"))
-            throw new AssertionError("No-network state not established");
+        if(!airplane.equals("1")||!wifi.equals("0")||!mobile.equals("0")||!network.equals("Active default network: none")) {
+            // Report only allowlisted diagnostic values; no raw device/network/account identifiers.
+            String networkStatus=network.equals("Active default network: none")?"none":network.isEmpty()?"missing":network.startsWith("Active default network:")?"other":"unexpected";
+            throw new AssertionError("No-network state not established at "+phase+" airplane="+safeFlag(airplane)+" wifi="+safeFlag(wifi)+" mobile="+safeFlag(mobile)+" defaultNetwork="+networkStatus);
+        }
         if(counts.isEmpty())throw new AssertionError("System account count unavailable");
         int users=0;
         for(String line:counts.split("\\n")){if(!line.trim().equals("Accounts: 0"))throw new AssertionError("Nonzero or unknown account count");users++;}

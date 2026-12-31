@@ -55,7 +55,10 @@ trap 'adb shell am force-stop org.buddy.fixture.playback >/dev/null 2>&1 || true
 # Re-use exact B28 action assertions, with dedicated branch selecting typed UI and clean onboarding.
 adb logcat -d -s AndroidRuntime:E > "free-preflight-runtime-api${api}.txt"
 adb logcat -c
+state_ok
+echo 'FREE HOST network verified immediately before instrumentation' | tee -a "$log"
 adb shell am instrument -w -r -e freeBaseline true "$package.test/com.vijay.joyride.LaunchRegression" | tee -a "$log"
+if state_ok; then echo 'FREE HOST network still disabled immediately after instrumentation' | tee -a "$log"; else echo 'FREE HOST network state changed or unknown after instrumentation' | tee -a "$log"; exit 1; fi
 grep -Fx "INSTRUMENTATION_RESULT: stream=FREE BASELINE PASSED: 34 (API${api}, five approved typed UI clicks, actual local AudioTrack, no default network/accounts/API key/mic; no ASR)" "$log"
 if grep -F 'PLAYBACK DEMO FAILED:' "$log"; then exit 1; fi
 grep -F "FREE ONBOARD api=$api cleanProfile=true typingSelected=true microphoneGranted=false" "$log"
