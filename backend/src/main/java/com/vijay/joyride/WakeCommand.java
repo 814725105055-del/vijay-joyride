@@ -18,6 +18,8 @@ final class WakeCommand {
     static String explicitApp(String command){
         if(command==null)return null;
         String text=GeneralVoice.clean(command).replaceAll("[?!.]+$","").trim();
+        // Explicit requested YouTube phrase only; not a general go-to alias.
+        if(text.equalsIgnoreCase("go to YouTube"))return "YouTube";
         Matcher match=LAUNCH.matcher(text);
         if(!match.matches())return null;
         String label=(match.group(1)==null?match.group(2):match.group(1)).trim();

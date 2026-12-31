@@ -70,7 +70,7 @@ final class AppLauncher {
             if(target!=null)return Collections.singletonList(target);
             // Never substitute a similarly named assistant. Other OEM apps
             // may use different packages, and still require an exact label.
-            if(known.equals("com.google.android.apps.bard")||known.equals("com.openai.chatgpt"))return Collections.emptyList();
+            if(known.equals("com.google.android.apps.bard")||known.equals("com.openai.chatgpt")||known.equals("com.google.android.youtube"))return Collections.emptyList();
         }
         ArrayList<Entry> exact=new ArrayList<>();
         for(Entry e:find(context,query)){

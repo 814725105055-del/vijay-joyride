@@ -49,8 +49,8 @@ public final class LaunchRegression extends Instrumentation {
             target.onResults(b);
         }
     }
-    private boolean nativeMedia,compatibility,safUi;
-    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));start();}
+    private boolean nativeMedia,compatibility,safUi,youtubeDemo;
+    @Override public void onCreate(Bundle args){super.onCreate(args);nativeMedia=args!=null&&"true".equals(args.getString("nativeMedia"));compatibility=args!=null&&"true".equals(args.getString("compatibility"));safUi=args!=null&&"true".equals(args.getString("safUi"));youtubeDemo=args!=null&&"true".equals(args.getString("youtubeDemo"));start();}
     private <T> T main(Callable<T> f)throws Exception{
         AtomicReference<T> value=new AtomicReference<>();AtomicReference<Throwable> error=new AtomicReference<>();
         runOnMainSync(()->{try{value.set(f.call());}catch(Throwable t){error.set(t);}});
@@ -177,11 +177,7 @@ public final class LaunchRegression extends Instrumentation {
         }));
         main(()->{clipboard.clearPrimaryClip();((EditText)input.get(activity)).setText("");return null;});
     }
-    private void scenario()throws Exception{
-        ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
-        Intent intent=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        Activity buddyActivity=startActivitySync(intent);
-        promptStudioUi(buddyActivity);
+    private void rebindAccessibility()throws Exception{
         // am instrument force-stops the target first; rebind only our existing service
         // on this disposable emulator after the target process has restarted.
         final String component=getTargetContext().getPackageName()+"/com.vijay.joyride.JoyControls";
@@ -214,6 +210,13 @@ public final class LaunchRegression extends Instrumentation {
             sendStatus(0,diagnostic);
             throw failure;
         }
+    }
+    private void scenario()throws Exception{
+        ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+        Intent intent=new Intent(getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        Activity buddyActivity=startActivitySync(intent);
+        promptStudioUi(buddyActivity);
+        rebindAccessibility();
         main(()->{BuddyListenService.engines=fake;return null;});
         openFixture(EXTRA);
         waitFor("safe fixture and visible overlay",()->JoyControls.instance.voiceAllowed()&&visible());
@@ -531,7 +534,37 @@ public final class LaunchRegression extends Instrumentation {
             result.putString("stream","COMPATIBILITY PASSED: "+passed+" (API"+Build.VERSION.SDK_INT+", synthetic, not physical)\n");finish(-1,result);
         }catch(Throwable t){result.putString("stream","COMPATIBILITY FAILED: "+t+"\n");finish(0,result);}
     }
+    // Dedicated demonstration: real official Android app, injected transcript only.
+    private void runYouTubeDemo(){
+        Bundle result=new Bundle();
+        final String yt="com.google.android.youtube";
+        try{
+            ui=getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+            if(!("package:"+yt).equals(shellText("pm list packages -s "+yt)))throw new AssertionError("Official preinstalled YouTube package missing");
+            if(!shellText("pm path "+yt).startsWith("package:"))throw new AssertionError("Official installed YouTube path absent");
+            rebindAccessibility();
+            main(()->{BuddyListenService.engines=fake;return null;});
+            openFixture(EXTRA);
+            waitFor("safe ready overlay",()->JoyControls.instance.voiceAllowed()&&visible());
+            startListening(false);
+            check("official exact YouTube resolver, no fallback",main(()->{
+                List<AppLauncher.Entry> entries=AppLauncher.findForVoice(JoyControls.instance,"YouTube");
+                return entries.size()==1&&yt.equals(entries.get(0).packageName)&&EXTRA.equals(foreground());
+            }));
+            inject("Buddy, go to YouTube");
+            waitFor("actual YouTube verified foreground",()->yt.equals(foreground())&&BuddyListenService.instance!=null&&BuddyListenService.instance.diagnostic()==BuddyListenService.Diagnostic.FOREGROUND_VERIFIED);
+            check("real official YouTube foreground observed from exact injected command",true);
+            Thread.sleep(2000);
+            inject("Hey Buddy stop listening");
+            waitFor("explicit stop after demo",()->BuddyListenService.instance==null&&!fake.active);
+            check("explicit stop ended listener and service",true);
+            main(()->{BuddyListenService.engines=BuddyListenService.ANDROID_ENGINES;return null;});
+            result.putString("stream","YOUTUBE DEMO PASSED: 3 (official installed app, injected transcript, not ASR or physical)\n");
+            finish(-1,result);
+        }catch(Throwable t){result.putString("stream","YOUTUBE DEMO FAILED: "+t+"\n");finish(0,result);}
+    }
     @Override public void onStart(){
+        if(youtubeDemo){runYouTubeDemo();return;}
         if(nativeMedia){NativeMediaRegression.run(this);return;}
         if(safUi){SafUiRegression.run(this);return;}
         if(compatibility){runCompatibility();return;}

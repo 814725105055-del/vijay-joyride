@@ -35,6 +35,9 @@ public class WakeCommandTest {
         String[] notLaunch={"Buddy call 1234567890","Buddy message Test Person saying Hi","Buddy type: Hi","Hey Buddy click: Send","Buddy email: Hi","Buddy scroll down","Buddy search Google for example","Buddy explain Android","Buddy is my friend","Buddy go home"};
         for(String s:notLaunch){String cmd=WakeCommand.extract(s,false);if(cmd==null||WakeCommand.launchOnly(BuddyCommand.parse(cmd)))throw new AssertionError("unexpected hands-free launch: "+s);}
         System.out.println("Synthetic holdout: 20/20 no-wake negatives, 10/10 non-launch commands refused by launch-only policy (text, not audio).");
+        eq(WakeCommand.extract("go to YouTube",false),null);
+        eq(WakeCommand.explicitApp(WakeCommand.extract("Buddy, go to YouTube",false)),"YouTube");
+        eq(WakeCommand.explicitApp(WakeCommand.extract("Hey Buddy go to YouTube!",false)),"YouTube");
         String[][] explicit={
             {"WhatsApp open பண்ணு","WhatsApp"},{"open WhatsApp","WhatsApp"},
             {"WhatsApp open pannu","WhatsApp"},{"வாட்ஸ்அப் ஓபன் பண்ணு","WhatsApp"},
@@ -48,7 +51,7 @@ public class WakeCommandTest {
             "do not open WhatsApp","don't open Gemini","open Gemini வேண்டாம்","open GPay","open Sample Bank",
             "open PhonePe","open Net Banking","open Gemini; send money","message Test Person saying Hi",
             "call Test Person","type: Hi","open","open Google and send money","open Google pay",
-            "open Gemini? call Test Person","stop listening","go home"};
+            "open Gemini? call Test Person","stop listening","go home","go to GPay","go to Chrome","go to YouTube and play","do not go to YouTube"};
         for(String command:rejected)eq(WakeCommand.explicitApp(command),null);
         eq(WakeCommand.extract("open Sample Notebook",false),null);
         eq(WakeCommand.explicitApp(WakeCommand.extract("Buddy do not open Sample Notebook",false)),null);
