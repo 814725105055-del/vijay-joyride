@@ -132,6 +132,7 @@ public final class BuddyListenService extends Service {
         if(cmd==null){captureDiagnostic(Diagnostic.NO_WAKE);h.postDelayed(this::listen,100);return;}
         markDiagnostic(Diagnostic.WAKE_ACCEPTED);
         final long runToken=++dispatchToken;
+        c.stopStatusSpeech();
         c.reactVoice(BuddyFaceView.Mood.LISTEN,"Buddy listening",cmd.isEmpty()?7000:0);
         voiceStage("Wake detected • listening",false);
         if(cmd.isEmpty()){

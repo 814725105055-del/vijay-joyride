@@ -25,6 +25,7 @@ final class BuddyFaceView extends View {
     private long changed=SystemClock.uptimeMillis();
     private long faceGeneration;
     private float audioLevel;
+    private boolean statusSpeechActive;
     private boolean floating;
     private String lastDescription="";
     private boolean tickScheduled;
@@ -86,11 +87,17 @@ final class BuddyFaceView extends View {
         }
     }
 
+    /** TTS activity is independent of the observed action/result state. */
+    void setStatusSpeechActive(boolean active){
+        if(statusSpeechActive!=active){statusSpeechActive=active;if(isShown())invalidate();}
+    }
+
     /** Immediately hides face, cancels pending invalidations, and invalidates stale callbacks. */
     void hideImmediately(){
         ++faceGeneration;
         assistantState=BuddyToolRouter.AssistantState.STOP_PROTECTED;
         audioLevel=0f;
+        statusSpeechActive=false;
         removeCallbacks(tick);
         tickScheduled=false;
         setVisibility(View.INVISIBLE);
@@ -146,6 +153,7 @@ final class BuddyFaceView extends View {
     @Override protected void onDetachedFromWindow(){
         ++faceGeneration;
         audioLevel=0f;
+        statusSpeechActive=false;
         removeCallbacks(tick);
         tickScheduled=false;
         super.onDetachedFromWindow();
@@ -235,6 +243,10 @@ final class BuddyFaceView extends View {
         }else{
             // Calm dim smile for IDLE / READY
             arc(c,41,49,60,65,15,150,dark,mood==Mood.READY?3.0f:2.4f);
+        }
+        if(statusSpeechActive&&mood!=Mood.SPEAKING){
+            arc(c,70,22,90,46,235,80,0xff176b61,2.6f);
+            arc(c,74,18,96,50,235,80,0x99176b61,1.8f);
         }
         c.restore();
         if(animate&&isShown()&&!tickScheduled&&assistantState!=BuddyToolRouter.AssistantState.STOP_PROTECTED){

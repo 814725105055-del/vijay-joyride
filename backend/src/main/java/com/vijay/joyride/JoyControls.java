@@ -377,7 +377,7 @@ public final class JoyControls extends AccessibilityService {
         }
     }
     void suspendForPayment(){
-        paused=true;whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();removeOverlay();
+        paused=true;stopStatusSpeech();whatsapp.cancel();instagram.cancel();cancelTravel();Session.clearAction();Session.clearCapture();removeOverlay();
         // Android requires an explicit user re-enable after a payment handoff.
         disableSelf();
     }
@@ -396,7 +396,7 @@ public final class JoyControls extends AccessibilityService {
             }
         });
         overlay.setOnLongClickListener(v -> {
-            Session.clearAction(); Session.clearCapture(); whatsapp.cancel();instagram.cancel(); paused = true; stopService(new Intent(this,BuddyListenService.class)); cancelTravel(); removeOverlay();
+            Session.clearAction(); Session.clearCapture(); whatsapp.cancel();instagram.cancel(); paused = true; stopStatusSpeech(); stopService(new Intent(this,BuddyListenService.class)); cancelTravel(); removeOverlay();
             toast("Buddy paused. Open Buddy to show the icon again.");
             return true;
         });
@@ -669,10 +669,14 @@ public final class JoyControls extends AccessibilityService {
         react(ok?BuddyFaceView.Mood.HAPPY:BuddyFaceView.Mood.SAD,message,2200);
         toast(message);
     }
+    private void clearStatusSpeechVisual(){
+        if(overlay!=null)overlay.setStatusSpeechActive(false);
+        clearVoiceAmplitude();
+    }
     void stopStatusSpeech(){
         ++ttsGeneration;
         pendingSpeech=null;
-        clearVoiceAmplitude();
+        clearStatusSpeechVisual();
         if(statusTts!=null)statusTts.stop();
     }
     private void speakStatus(String message){
@@ -690,22 +694,26 @@ public final class JoyControls extends AccessibilityService {
                         @Override public void onStart(String utteranceId){
                             handler.post(()->{
                                 if(!isActiveUtterance(utteranceId))return;
-                                overlay.setAssistantState(BuddyToolRouter.AssistantState.SPEAKING,"Buddy speaking");
+                                overlay.setStatusSpeechActive(true);
                                 overlay.setAudioLevel(0.6f);
                             });
                         }
                         @Override public void onDone(String utteranceId){
                             handler.post(()->{
                                 if(!isActiveUtterance(utteranceId))return;
-                                clearVoiceAmplitude();
-                                updateOverlay();
+                                clearStatusSpeechVisual();
+                            });
+                        }
+                        @Override public void onStop(String utteranceId,boolean interrupted){
+                            handler.post(()->{
+                                if(!isActiveUtterance(utteranceId))return;
+                                clearStatusSpeechVisual();
                             });
                         }
                         @Override public void onError(String utteranceId){
                             handler.post(()->{
                                 if(!isActiveUtterance(utteranceId))return;
-                                clearVoiceAmplitude();
-                                updateOverlay();
+                                clearStatusSpeechVisual();
                             });
                         }
                     });
@@ -716,6 +724,7 @@ public final class JoyControls extends AccessibilityService {
         }
         if(statusReady&&VoiceFeedback.prepare(this,statusTts,prefs.getInt("language",0),true)){
             pendingSpeech=null;
+            clearStatusSpeechVisual();
             long gen=++ttsGeneration;
             statusTts.speak(message,android.speech.tts.TextToSpeech.QUEUE_FLUSH,null,"buddy-action-"+gen);
         }else if(statusReady)pendingSpeech=null;
